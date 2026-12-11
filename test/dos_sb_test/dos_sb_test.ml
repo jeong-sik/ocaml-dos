@@ -617,6 +617,13 @@ let test_adpcm_decode () =
   (* 74h has no reference: it goes on from 135 in row 3 *)
   check_list "74h: goes on from the last block"
     (decoded ~r ~code:0x74 ~per_byte:2 [ 0x00 ]) [ 139; 141 ];
+  (* a reference puts the row back at 0: 70h then moves by 7 and 1, not
+     by the 60 and 4 of row 3 *)
+  check_list "75h: the reference resets the row"
+    (decoded ~r ~code:0x75 ~per_byte:2 [ 0x80; 0x70 ]) [ 128; 135; 136 ];
+  (* below 0 the sample stays at 0 *)
+  check_list "75h: kept at 0"
+    (decoded ~r ~code:0x75 ~per_byte:2 [ 0x05; 0xFF ]) [ 5; 0; 0 ];
   (* a reset puts the decoder back at 80h in row 0 *)
   out r reset_port 1;
   out r reset_port 0;
@@ -625,8 +632,8 @@ let test_adpcm_decode () =
   check_list "74h after a reset: from 80h, row 0"
     (decoded ~r ~code:0x74 ~per_byte:2 [ 0x70 ]) [ 135; 136 ];
   (* 2.6-bit: the third code of a byte is bits 1-0 as sign and high
-     magnitude bit, the low bit 0 (01b plays as 010b, +10 in row 2); the
-     fifth row moves by 8, 24, 40, 56 *)
+     magnitude bit, the low bit 0 (01b plays as 010b, +10 in row 2); 6Ch
+     climbs to the fifth row, where magnitude 0 moves by 8 *)
   check_list "77h: three codes a byte"
     (decoded ~code:0x77 ~per_byte:3 [ 0x40; 0x6D; 0xF3; 0x6C ])
     [ 64; 67; 74; 84; 70; 66; 56; 70; 98; 106 ];
@@ -642,6 +649,22 @@ let test_adpcm_decode () =
   cmd r [ 0xD1 ];
   check_list "the decoder ran while the speaker was off"
     (decoded ~r ~code:0x74 ~per_byte:2 [ 0x77 ]) [ 180; 240 ]
+
+(* A reset in the middle of a byte holds the DAC: the codes still to
+   come in that byte do not play after the speaker is back on. *)
+let test_adpcm_reset_holds () =
+  let r = rig () in
+  check_list "17h: two bytes"
+    (decoded ~r ~code:0x17 ~per_byte:4 [ 0xF0; 0x55 ]) [ 240; 241; 244; 250; 255 ];
+  let dt = us ((256 - tc) * 4) in
+  r.now <- r.now + (dt / 4) + 1;
+  out r reset_port 1;
+  out r reset_port 0;
+  ignore (advance_to r (r.now + us 20));
+  ignore (read_answers r);
+  cmd r [ 0xD1 ];
+  check_int "the DAC holds the code playing at the reset"
+    (fst (Dos_sb.output_at r.sb (r.now + dt)) + 0x80) 244
 
 (* 7Dh: only the first block starts with a reference; the auto-init
    blocks after it take their first byte as codes. *)
@@ -689,6 +712,7 @@ let () =
   test_adpcm_pause_and_queue ();
   test_adpcm_decode ();
   test_adpcm_auto_reference ();
+  test_adpcm_reset_holds ();
   test_machine_without_card ();
   test_machine_rate ();
   test_machine_card_ports ();

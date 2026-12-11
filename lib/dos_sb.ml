@@ -63,9 +63,10 @@ let samples_per_byte = function Pcm8 -> 1 | Adpcm4 -> 2 | Adpcm26 -> 3 | Adpcm2 
    and stays within 0..255. A magnitude of 0 moves the row down one (not
    below 0); one in the code's top range moves it up one (not past the
    last row). These are the rows of MAME's sblaster.cpp adpcm_decode
-   tables; DOSBox-staging's soundblaster.cpp differs in two entries of the
-   last rows (2-bit 6 for 16, 2.6-bit 5/15/25/35 for 8/24/40/56), which
-   leave the pattern every other entry follows. *)
+   tables. DOSBox-staging's soundblaster.cpp differs in its last rows:
+   one 2-bit entry (+6 where its own negative twin is -16) and the whole
+   2.6-bit row (5, 15, 25, 35 where the rows before it give 8, 24, 40,
+   56). *)
 type adpcm_code = {
   sign : int;     (* the sign bit of a code *)
   rows : int;     (* step rows *)
@@ -239,16 +240,20 @@ let create () =
 
 let on_output t f = t.before_output <- f
 
+(* The value [run] plays at cycle [c] and the cycle the next one begins. *)
+let run_at { values; start; span } c =
+  let n = Array.length values in
+  let begins k = start + (k * span / n) in
+  (* the last value begun by [c] *)
+  let rec find k = if k + 1 < n && begins (k + 1) <= c then find (k + 1) else k in
+  let k = find 0 in
+  (values.(k), if k + 1 < n then begins (k + 1) else max_int)
+
 let output_at t c =
   if not t.speaker then (0, max_int)
   else
-    let { values; start; span } = t.dac in
-    let n = Array.length values in
-    let begins k = start + (k * span / n) in
-    (* the last value begun by [c] *)
-    let rec find k = if k + 1 < n && begins (k + 1) <= c then find (k + 1) else k in
-    let k = find 0 in
-    (values.(k) - dac_rest, if k + 1 < n then begins (k + 1) else max_int)
+    let v, next = run_at t.dac c in
+    (v - dac_rest, next)
 
 let play t ~at ~span values =
   t.before_output at;
@@ -294,7 +299,9 @@ let answer_alone t b = t.answers <- [ b land 0xFF ]
 let add_timer t at = t.timers <- List.merge compare [ at ] t.timers
 
 (* DOSBox dsp_reset: the DSP stops and forgets; the test register stays.
-   The speaker goes off (DOSBox init_speaker_state, SB Pro and before). *)
+   The speaker goes off (DOSBox init_speaker_state, SB Pro and before).
+   The DAC keeps the value it has now; ADPCM codes still to come in the
+   current byte do not play. *)
 let reset_dsp t ~now =
   t.answers <- [];
   t.pending <- No_command;
@@ -304,6 +311,7 @@ let reset_dsp t ~now =
   t.time_constant <- default_time_constant;
   t.block_length <- default_block;
   set_speaker t ~at:now false;
+  set_dac t ~at:now (fst (run_at t.dac now));
   t.reference <- dac_rest;
   t.row <- 0;
   t.uart <- false
