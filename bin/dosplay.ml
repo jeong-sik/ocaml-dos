@@ -263,7 +263,10 @@ let () =
   in
   let originals = ref [] in
   let fresh () =
-    let m = Dos_machine.create ?model:!cpu ~speed ~sound_blaster:!sound_blaster () in
+    let m =
+      Dos_machine.create ?model:!cpu ~speed
+        ?sound_blaster:(if !sound_blaster then Some Dos_sb.Sb2 else None) ()
+    in
     List.iter (mount_dir m) (List.rev !dirs);
     List.iter
       (fun spec ->

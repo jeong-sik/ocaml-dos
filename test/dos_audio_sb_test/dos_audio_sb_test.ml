@@ -73,7 +73,7 @@ let dma ?(command = 0x14) ?(data = ramp) ~speaker () =
   ^ String.concat "" (List.map byte data)
 
 let play ?(every = 0) code =
-  let m = Dos_machine.create ~sound_blaster:true () in
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb2 () in
   Dos_machine.load_com m code;
   Dos_machine.start_audio m ~rate;
   let buf = Buffer.create 65536 in

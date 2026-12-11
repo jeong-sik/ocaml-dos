@@ -17,7 +17,8 @@
 type t = Dos_state.t
 
 val create :
-  ?model:Cpu86.model -> ?speed:Dos_ports.speed -> ?mpu401:bool -> ?sound_blaster:bool -> unit -> t
+  ?model:Cpu86.model -> ?speed:Dos_ports.speed -> ?mpu401:bool -> ?sound_blaster:Dos_sb.model ->
+  unit -> t
 (** [model] 은 기본이 [I80286] 이다. [I80386] 이면 게스트가 32 비트 레지스터,
     FS·GS, 0Fh 명령을 쓰고, CPU 판별이 386 을 본다. [speed] 를 주지 않으면
     IBM PC 의 4.77MHz 다.
@@ -27,9 +28,11 @@ val create :
     꺼 둔다. 카드를 찾은 게임이 intelligent 모드 명령을 쓰면, 이 카드는
     답하지 않으므로 그 게임은 답을 기다린다.
 
-    [sound_blaster] 이면(기본 아님) 220h·IRQ 7·DMA 1 에 Sound Blaster 2.0 을
-    꽂는다. 기본으로 꺼 둔다 — 카드를 찾은 게임이 모델에 없는 전송(ADPCM 등)을
-    고르면 IRQ 를 기다리다 멈추기 때문이다. *)
+    [sound_blaster] 를 주면(기본 아님) 220h·IRQ 7·DMA 1 에 그 Sound Blaster 를
+    꽂는다([Dos_sb.Sb2] 는 SB 2.0). 기본으로 꺼 둔다 — 카드를 찾은 게임이
+    모델에 없는 전송을 고르면 IRQ 를 기다리다 멈추기 때문이다. 카드를 꽂은
+    기계는 프로그램을 실을 때 루트 환경에 [BLASTER] 를 둔다
+    ({!Dos_sb.blaster}, MPU-401 도 꽂았으면 [ P330] 을 붙인다). *)
 
 (** {1 적재} *)
 

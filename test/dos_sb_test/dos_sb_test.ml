@@ -27,7 +27,7 @@ let us n = n * hz / 1_000_000
 type rig = { sb : Dos_sb.t; dma : Dos_dma.t; mem : Bytes.t; mutable now : int }
 
 let rig () =
-  { sb = Dos_sb.create (); dma = Dos_dma.create (); mem = Bytes.make 0x100000 '\000'; now = 1_000 }
+  { sb = Dos_sb.create Dos_sb.Sb2; dma = Dos_dma.create (); mem = Bytes.make 0x100000 '\000'; now = 1_000 }
 
 let reset_port = 0x226
 let data_port = 0x22A
@@ -283,13 +283,13 @@ let test_snapshot () =
   cmd r [ 0xE1; 0x14; 0x01 ];   (* an answer unread, a command half in *)
   let w = Dos_snap_codec.writer () in
   Dos_sb.write_state w r.sb;
-  let copy = { r with sb = Dos_sb.create () } in
+  let copy = { r with sb = Dos_sb.create Dos_sb.Sb2 } in
   Dos_sb.read_state (Dos_snap_codec.reader (Dos_snap_codec.contents w)) copy.sb;
   check_int "restored due time" (Dos_sb.due_at copy.sb) (Dos_sb.due_at r.sb);
   out copy write_port 0x00;    (* the high byte: a two-byte block *)
   let w = Dos_snap_codec.writer () in
   Dos_sb.write_state w copy.sb;
-  let again = { copy with sb = Dos_sb.create () } in
+  let again = { copy with sb = Dos_sb.create Dos_sb.Sb2 } in
   Dos_sb.read_state (Dos_snap_codec.reader (Dos_snap_codec.contents w)) again.sb;
   check "restored auto block ends" (irq_steps again 2 = [ 2 ]);
   ignore (inp again status_port);
@@ -315,7 +315,7 @@ let test_machine_rate () =
       match Dos_ports.speed_of_mhz mhz with
       | Error e -> failwith e
       | Ok speed ->
-        let m = Dos_machine.create ~speed ~sound_blaster:true () in
+        let m = Dos_machine.create ~speed ~sound_blaster:Dos_sb.Sb2 () in
         let p = ports m in
         (match Dos_ports.sound_blaster p with
          | None -> check "card present" false
@@ -332,7 +332,7 @@ let test_machine_rate () =
    228h reaches the OPL2 status at 388h and a DSP read port answers. *)
 let test_machine_card_ports () =
   let without = ports (Dos_machine.create ()) in
-  let card = ports (Dos_machine.create ~sound_blaster:true ()) in
+  let card = ports (Dos_machine.create ~sound_blaster:Dos_sb.Sb2 ()) in
   check_int "no card: 22Ah floats" (Dos_ports.port_in without 0x22A) 0xFF;
   check_int "card: 22Ah is the DSP's AAh" (Dos_ports.port_in card 0x22A) 0xAA;
   check_int "card: 228h is the OPL2 status" (Dos_ports.port_in card 0x228)
@@ -341,7 +341,7 @@ let test_machine_card_ports () =
 (* The card's 228h/229h reach the OPL2 at 388h/389h: arm timer 1 through
    the card's ports, read it expire through 388h (dos_opl_test's sequence). *)
 let test_machine_fm_alias () =
-  let m = Dos_machine.create ~sound_blaster:true () in
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb2 () in
   let p = ports m in
   let write reg dat = Dos_ports.port_out p 0x228 reg; Dos_ports.port_out p 0x229 dat in
   write 0x04 0x60;
@@ -381,7 +381,7 @@ let result_irq = 0x1A0
 let result_block = 0x1A1
 
 let test_machine_guest () =
-  let m = Dos_machine.create ~sound_blaster:true () in
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb2 () in
   Dos_machine.load_com m guest_program;
   let base = Cpu86.seg m.Dos_state.cpu 3 lsl 4 in
   Dos_machine.run m ~max_steps:200_000;
@@ -397,7 +397,7 @@ let test_machine_guest () =
 (* F2h with interrupts off, acknowledged through 22Eh before any STI: the
    PIC request goes away with the line, so no stale IRQ 7 comes later. *)
 let test_machine_withdrawn_request () =
-  let m = Dos_machine.create ~sound_blaster:true () in
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb2 () in
   let p = ports m in
   let pic = Dos_ports.pic p in
   Dos_ports.port_out p 0x22C 0xF2;
@@ -412,7 +412,7 @@ let test_machine_withdrawn_request () =
 
 (* A snapshot keeps the card and its DSP. *)
 let test_machine_snapshot () =
-  let m = Dos_machine.create ~sound_blaster:true () in
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb2 () in
   Dos_ports.port_out (ports m) 0x22C 0xE1;
   match Dos_snapshot.save m with
   | Error e -> check ("save: " ^ Dos_snapshot.save_error_to_string e) false
@@ -428,6 +428,73 @@ let test_machine_snapshot () =
       (match Dos_snapshot.restore s with
        | Error e -> check ("restore: " ^ Dos_snapshot.error_to_string e) false
        | Ok r -> check "restored machine without the card" (Dos_ports.sound_blaster (ports r) = None))
+
+(* RFC 0008 stage 2c: the card is a model byte where format 45 had a
+   bool. Two fresh machines, one with an SB 2.0, first differ at that
+   byte: 0 and 1, the bool's bytes, so older saves read the same. A byte
+   naming no model is refused. *)
+module C = Dos_snap_codec
+
+let snapshot_header_len = String.length "OCAML-DOS-SNAPSHOT\000" + 8 + 32 + 16
+
+let save_exn m =
+  match Dos_snapshot.save m with
+  | Ok s -> s
+  | Error e -> failwith (Dos_snapshot.save_error_to_string e)
+
+(* [s] with payload byte [i] set to [v] and the checksum made again *)
+let with_payload_byte s i v =
+  let payload = Bytes.of_string (String.sub s snapshot_header_len (String.length s - snapshot_header_len)) in
+  Bytes.set_uint8 payload i v;
+  let payload = Bytes.to_string payload in
+  String.sub s 0 (snapshot_header_len - 16) ^ Digest.string payload ^ payload
+
+let test_model_byte () =
+  let one f = let w = C.writer () in f w; C.contents w in
+  let r = C.range 0 1 in
+  check "u8 0 is the bool false byte" (one (fun w -> C.put_u8 w ~what:"x" r 0) = one (fun w -> C.put_bool w false));
+  check "u8 1 is the bool true byte" (one (fun w -> C.put_u8 w ~what:"x" r 1) = one (fun w -> C.put_bool w true));
+  let none = save_exn (Dos_machine.create ()) and sb2 = save_exn (Dos_machine.create ~sound_blaster:Dos_sb.Sb2 ()) in
+  let rec first_diff i = if none.[i] <> sb2.[i] then i else first_diff (i + 1) in
+  let at = first_diff snapshot_header_len in
+  check_int "no card writes 0" (Char.code none.[at]) 0;
+  check_int "an SB 2.0 writes 1" (Char.code sb2.[at]) 1;
+  List.iter
+    (fun v ->
+      match Dos_snapshot.restore (with_payload_byte sb2 (at - snapshot_header_len) v) with
+      | Error (Dos_snapshot.Corrupt _) -> ()
+      | Error e -> check (Printf.sprintf "model %d: %s" v (Dos_snapshot.error_to_string e)) false
+      | Ok _ -> check (Printf.sprintf "model %d refused" v) false)
+    [ 2; 3; 0xFF ]
+
+(* The strings of the root environment at 0x500, before the program-name
+   tail. *)
+let root_env m =
+  let base = 0x5000 in
+  let rec strings acc i =
+    let rec until_nul j = if Bytes.get m.Dos_state.mem j = '\000' then j else until_nul (j + 1) in
+    if Bytes.get m.Dos_state.mem i = '\000' then List.rev acc
+    else
+      let e = until_nul i in
+      strings (Bytes.sub_string m.Dos_state.mem i (e - i) :: acc) (e + 1)
+  in
+  strings [] base
+
+let int20 = "\xCD\x20"
+
+let test_blaster () =
+  let env ?mpu401 ?sound_blaster () =
+    let m = Dos_machine.create ?mpu401 ?sound_blaster () in
+    Dos_machine.load_com m int20;
+    root_env m
+  in
+  match env () with
+  | [ comspec ] ->
+    check "an SB 2.0 adds BLASTER" (env ~sound_blaster:Dos_sb.Sb2 () = [ comspec; "BLASTER=A220 I7 D1 T3" ]);
+    check "with an MPU-401 it names 330h"
+      (env ~mpu401:true ~sound_blaster:Dos_sb.Sb2 () = [ comspec; "BLASTER=A220 I7 D1 T3 P330" ]);
+    check "an MPU-401 alone adds nothing" (env ~mpu401:true () = [ comspec ])
+  | other -> check ("card-less environment: " ^ String.concat "," other) false
 
 (* IRQ 7 before the guest hooks it lands in the BIOS default handler,
    which sends the EOI (SeaBIOS handle_hwpic1). A handler hooked later
@@ -449,7 +516,7 @@ let in_service pic =
   isr
 
 let test_machine_unhooked_irq () =
-  let m = Dos_machine.create ~sound_blaster:true () in
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb2 () in
   Dos_machine.load_com m unhooked_then_hooked;
   let base = Cpu86.seg m.Dos_state.cpu 3 lsl 4 in
   Dos_machine.run m ~max_steps:300_000;
@@ -543,7 +610,7 @@ let test_adpcm_snapshot () =
   cmd r [ 0x34 ];
   let w = Dos_snap_codec.writer () in
   Dos_sb.write_state w r.sb;
-  let copy = { r with sb = Dos_sb.create () } in
+  let copy = { r with sb = Dos_sb.create Dos_sb.Sb2 } in
   Dos_sb.read_state (Dos_snap_codec.reader (Dos_snap_codec.contents w)) copy.sb;
   check "restored ADPCM block keeps its byte time" (irq_steps_every copy dt 3 = [ 3 ]);
   cmd copy [ 0xE1 ];
@@ -720,6 +787,8 @@ let () =
   test_machine_guest ();
   test_machine_withdrawn_request ();
   test_machine_snapshot ();
+  test_model_byte ();
+  test_blaster ();
   test_machine_unhooked_irq ();
   test_default_handler ();
   if !failed > 0 then begin

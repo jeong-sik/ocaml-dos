@@ -409,7 +409,8 @@ let saved_vectors_len = 3 * 4
    루트의 환경은 0x500:0 에 둔다(IVT·BDA 위의 스크래치, 블록 표 밖).
    세그먼트가 0 이면 KOEI 로더처럼 AH=49h 로 환경을 지우고 AH=4Ah 로
    줄이는 프로그램이 연쇄로 실패해 EXEC 자리가 안 생긴다(실측). 문자열은
-   COMSPEC 하나다(아래). 이름을 모르면 꼬리를 쓰지 않는다. EXEC 자식은
+   COMSPEC 과, 카드를 꽂았으면 BLASTER 다(아래). 이름을 모르면 꼬리를 쓰지
+   않는다. EXEC 자식은
    [child_environment] 로 블록을 따로 받는다. *)
 let root_env_seg = 0x500
 let root_psp_seg = 0x1000               (* 루트 프로그램의 PSP — COM·EXE 공통 *)
@@ -429,14 +430,29 @@ let environment_bytes ~list ~name =
   Buffer.add_char b '\x00';
   Buffer.contents b
 
-(* 루트 환경의 문자열은 COMSPEC 하나다. 실기는 부팅 때 늘 이 변수를 두고,
+(* 루트 환경의 첫 문자열은 COMSPEC 이다. 실기는 부팅 때 늘 이 변수를 두고,
    Borland C 의 system() 은 이 변수가 없으면 EXEC 를 부르지도 않고 실패한다
    (Iron Blood 데모의 DEMO.EXE 가 TITLE.EXE 를 이렇게 부른다). 가리키는
-   파일이 디스크에 없으면 [exec_program] 의 COMMAND.COM /C 처리가 받는다. *)
+   파일이 디스크에 없으면 [exec_program] 의 COMMAND.COM /C 처리가 받는다.
+
+   Sound Blaster 를 꽂은 기계는 BLASTER 를 더한다. 실기는 카드 설치
+   프로그램이 AUTOEXEC.BAT 에 SET BLASTER= 를 넣는다. 게임과 사운드
+   드라이버는 이 변수로 카드의 포트·IRQ·DMA 를 안다(RFC 0008). MPU-401 을
+   함께 꽂았으면 그 포트를 P 로 붙인다. 카드가 없는 기계의 환경은 COMSPEC
+   하나 그대로다. *)
 let comspec_file = "COMMAND.COM"
 let boot_drive_letter = Char.chr (Char.code 'A' + default_drive)
-let root_env_list =
-  Printf.sprintf "COMSPEC=%c:\\%s\x00\x00" boot_drive_letter comspec_file
+let mpu401_field = " P330"
+let root_env_list t =
+  let comspec = Printf.sprintf "COMSPEC=%c:\\%s\x00" boot_drive_letter comspec_file in
+  let blaster =
+    match Dos_ports.sound_blaster t.ports with
+    | None -> ""
+    | Some sb ->
+      Printf.sprintf "BLASTER=%s%s\x00" (Dos_sb.blaster (Dos_sb.model sb))
+        (if Dos_ports.has_mpu401 t.ports then mpu401_field else "")
+  in
+  comspec ^ blaster ^ "\x00"
 
 (* 루트 환경을 0x500 에 쓴다. [name] 은 C: 루트 디렉터리의 파일 이름이다
    — 이 기계의 루트 프로그램은 거기 있다. 꼬리에는 드라이브와 역슬래시를
@@ -444,9 +460,9 @@ let root_env_list =
 let write_root_env t ~name =
   let bytes =
     match name with
-    | None -> root_env_list
+    | None -> root_env_list t
     | Some file ->
-      environment_bytes ~list:root_env_list
+      environment_bytes ~list:(root_env_list t)
         ~name:(Printf.sprintf "%c:\\%s" boot_drive_letter (String.uppercase_ascii file))
   in
   if String.length bytes > root_env_room then

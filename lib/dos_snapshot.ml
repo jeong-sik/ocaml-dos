@@ -5,8 +5,13 @@ module C = Dos_snap_codec
 
 let magic = "OCAML-DOS-SNAPSHOT\000"
 
-(* Bump by hand whenever what [save] writes changes shape or meaning. A
-   snapshot of any other version is refused; nothing reads an old one.
+(* Bump by hand whenever what [save] writes changes shape or meaning for a
+   machine that could already be built. A new device that shows as a new
+   value of a tag byte, or as a record after the payload's end, does not
+   bump it: every machine that existed before writes the same bytes (RFC
+   0008). The Sound Blaster's byte after the DMA controller is such a tag:
+   0 no card, 1 SB 2.0, the bytes format 45's "card present" bool wrote.
+   A snapshot of any other version is refused; nothing reads an old one.
    2: no next-handle counters (DOS and EMS handles reuse the lowest free
    number), and every int is range-checked on write as well as read.
    3: a handle's [data] is a pool index into a separate buffer pool

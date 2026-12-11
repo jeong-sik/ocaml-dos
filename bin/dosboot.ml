@@ -258,7 +258,8 @@ let () =
         exit 2)
   in
   let m =
-    Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401 ~sound_blaster:!sound_blaster ()
+    Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401
+      ?sound_blaster:(if !sound_blaster then Some Dos_sb.Sb2 else None) ()
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;
