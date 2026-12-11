@@ -32,7 +32,7 @@ type op = {
   mutable dr : int;        (* bits 0-3 *)
   mutable sl : int;        (* 80h bits 4-7, in envelope steps *)
   mutable rr : int;        (* bits 0-3 *)
-  mutable wave : wave;     (* E0h bits 0-1 *)
+  mutable wave : wave;     (* E0h bits 0-1; 0-2 in OPL3 mode *)
   (* from these and the channel's frequency *)
   mutable level : int;     (* total level and key scale level, in envelope steps *)
   mutable rks : int;       (* rate key scaling offset, Table 3-2 *)
@@ -100,11 +100,15 @@ let reg_conn = 0xC0
 let reg_wave = 0xE0
 let op_offsets = 0x16  (* 00h-15h, of which xx6h and xx7h are gaps *)
 let key_bit = 0x20
-let bank = 0x100
+let bank = Dos_opl.bank
 let reg_pairs = 0x104
+let pairs_mask = 0x3F     (* 104h bits 0-5 *)
 let reg_new = 0x105
+let new_bit = 0x01        (* 105h bit 0 *)
 let left_bit = 0x10
 let right_bit = 0x20
+let opl2_wave_mask = 3
+let opl3_wave_mask = 7
 
 let max_env = 511
 let steps_per_tl = 4      (* 0.75 dB *)
@@ -114,6 +118,7 @@ let phase_mask = 0x7FFFF  (* 19 bits *)
 let index_shift = 9       (* the top 10 bits pick the point *)
 let index_mask = 0x3FF
 let log_per_env = 3       (* an envelope step is 8 log units *)
+let saw_slope = 3         (* waveform 7 falls 8 log units a point *)
 let max_rate = 63
 let instant_attack = 60   (* Table 3-6: attack rates 60-63 take 0.00 ms *)
 
@@ -128,7 +133,7 @@ let carrier_shift = 3
 let reg t r = Dos_opl.register t.regs r
 
 let wave_of_bits ~eight v =
-  match v land if eight then 7 else 3 with
+  match v land if eight then opl3_wave_mask else opl2_wave_mask with
   | 0 -> Sine
   | 1 -> Half_sine
   | 2 -> Abs_sine
@@ -174,12 +179,15 @@ let load_op t ch op =
   op.inc <- phase_inc ~fnum:ch.fnum ~block:ch.block ~mult2:op.mult2
 
 (* 104h bits 0-2 pair channels 0-2 with 3-5, bits 3-5 pair 9-11 with
-   12-14. [Some k] when channel [i] is the first of pair bit [k], [None]
-   otherwise; [second] is the same for the channel three on. *)
-let pair_of i = if i < 3 then Some i else if i >= 9 && i < 12 then Some (i - 6) else None
-let first_of_pair t i = match pair_of i with Some k -> t.pairs land (1 lsl k) <> 0 | None -> false
-let second_of_pair t i = i >= 3 && first_of_pair t (i - 3)
+   12-14: in each bank the first three channels lead, the three after
+   follow. [Some k] when channel [i] can lead pair bit [k]. *)
 let pair_step = 3
+let pairs_per_bank = 3
+let pair_of i =
+  let local = i mod channel_count in
+  if local < pairs_per_bank then Some ((i / channel_count * pairs_per_bank) + local) else None
+let first_of_pair t i = match pair_of i with Some k -> t.pairs land (1 lsl k) <> 0 | None -> false
+let second_of_pair t i = i >= pair_step && first_of_pair t (i - pair_step)
 
 (* The second channel of a 4-operator pair plays at the first's
    F-number and block and keys with it: its own A0h and B0h do nothing
@@ -234,16 +242,31 @@ let set_key op on =
   else if (not on) && op.key then op.stage <- Release;
   op.key <- on
 
-let follow_keys t =
-  Array.iteri
-    (fun i ch ->
-      set_key ch.m (key_of t i Modulator);
-      set_key ch.c (key_of t i Carrier))
-    t.ch
+let follow_channel t i =
+  let ch = t.ch.(i) in
+  set_key ch.m (key_of t i Modulator);
+  set_key ch.c (key_of t i Carrier)
+
+(* Keys move only when their own register is written. A write to B0h-B8h
+   keys its channel, and the second channel's operators too when it leads
+   a 4-operator pair; it keys nothing when its channel is a pair's second.
+   A BDh write keys the drums. 104h and 105h re-join channels but start
+   and stop nothing: an operator keeps its key until its channel's next
+   B0h write. ymfm (fm_engine_base::write calls keyonoff only for B0h and
+   BDh) and Nuked-OPL3 (OPL3_ChannelSet4Op leaves the envelopes alone)
+   agree on this. *)
+let key_written t i =
+  if not (second_of_pair t i) then begin
+    follow_channel t i;
+    if first_of_pair t i then follow_channel t (i + pair_step)
+  end
+
+let drums_written t =
+  for i = bass_drum to tom_cymbal do follow_channel t i done
 
 let load_globals t =
-  t.opl3_mode <- t.opl3 && reg t reg_new land 1 <> 0;
-  t.pairs <- (if t.opl3 then reg t reg_pairs land 0x3F else 0);
+  t.opl3_mode <- t.opl3 && reg t reg_new land new_bit <> 0;
+  t.pairs <- (if t.opl3 then reg t reg_pairs land pairs_mask else 0);
   t.waves <- t.opl3 || reg t reg_test land waves_bit <> 0;
   t.nts <- reg t reg_note_sel land nts_bit <> 0;
   let bd = reg t reg_rhythm in
@@ -332,7 +355,7 @@ let written t reg =
   then begin
     load_globals t;
     Array.iteri (fun i _ -> load_channel t i) t.ch;
-    follow_keys t
+    if reg = reg_rhythm then drums_written t
   end
   else if first >= Array.length t.ch then ()
   else if (r >= reg_mode && r < reg_fnum) || (r >= reg_wave && r < reg_wave + op_offsets) then
@@ -345,7 +368,7 @@ let written t reg =
     let i = first + (r land 0xF) in
     load_channel t i;
     if first_of_pair t i then load_channel t (i + pair_step);
-    follow_keys t
+    if r >= reg_block && r < reg_block + channel_count then key_written t i
   end
 
 (* ---------- one sample ---------- *)
@@ -409,7 +432,7 @@ let op_output t op ~index ~atten =
       (* 8 log units a point from the half turn's start, mirrored in the
          second half *)
       let from_start = if negative then index_mask - p else p in
-      signed ((from_start lsl log_per_env) + env) negative
+      signed ((from_start lsl saw_slope) + env) negative
 
 let atten op ~am = min max_env (op.env + op.level + if op.trem then am else 0)
 let index op = op.phase lsr index_shift
@@ -559,8 +582,16 @@ let opl2_sample t ~am =
   let v = dac (clip t !sum) in
   (v, v)
 
-(* The OPL3: each channel to output A (left) and B (right) by its own
-   bits, no DAC steps: the YAC512 takes 16 bits. *)
+(* The OPL3: each channel to output A (left) and B (right) by its C0h
+   bits, no DAC steps: the YAC512 takes 16 bits.
+
+   A 4-operator channel comes out by its second channel's bits. Nuked-OPL3
+   (OPL3_ChannelSetupAlg: the pair's sum is the second channel's output,
+   the first's is zero, and each channel's output is masked by its own
+   CHA and CHB), which follows the chip's die, does this. ymfm takes the
+   first channel's bits (output_4op adds at the first channel's offset).
+   Drivers that set the same bits on both channels sound the same either
+   way. *)
 let opl3_sample t ~am =
   let left = ref 0 and right = ref 0 in
   let add ch v =
@@ -571,7 +602,9 @@ let opl3_sample t ~am =
     (fun i ch ->
       let drum = t.rhythm && i >= bass_drum && i <= tom_cymbal in
       if drum || second_of_pair t i then ()
-      else if first_of_pair t i then add ch (four_op t ch t.ch.(i + pair_step) ~am)
+      else if first_of_pair t i then
+        let second = t.ch.(i + pair_step) in
+        add second (four_op t ch second ~am)
       else add ch (melodic t ch ~am))
     t.ch;
   if t.rhythm then begin

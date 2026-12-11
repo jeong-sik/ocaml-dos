@@ -25,6 +25,9 @@ type chip = Opl2 | Opl3
 val register_count : int
 (** F6h: registers 00h-F5h of a bank. *)
 
+val bank : int
+(** 100h: the second bank's registers are the first's plus this. *)
+
 val create : ?chip:chip -> unit -> t
 (** Power-on: every register 0, an [Opl2] unless [chip] says otherwise.
     The chip has no software reset of these registers; programs write

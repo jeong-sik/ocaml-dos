@@ -1,9 +1,11 @@
 (* RFC 0008 stage 2b: the OPL3's synthesizer on its own. ymfm's YMF262
    samples for the same writes (Ymfm_opl3_reference): outputs A and B,
    OPL3 mode off and on, waveforms 4-7, the second bank, the four
-   4-operator connections. Then what ymfm's scripts do not reach: the
-   second channel of a pair keys only through the first, outputs C and D
-   go nowhere, rhythm mode's drums follow their channels' output bits. *)
+   4-operator connections with feedback, 104h written while notes play.
+   Then what ymfm's scripts do not reach: the second channel of a pair
+   keys only through the first and routes the pair (where this follows
+   Nuked-OPL3, not ymfm), outputs C and D go nowhere, rhythm mode's drums
+   follow their channels' output bits. *)
 
 let failed = ref 0
 
@@ -56,15 +58,21 @@ let test_ymfm () =
         let got = Array.init n (fun i -> 2 * pick mine.(first + i)) in
         let diff = Array.mapi (fun i g -> g - want.(i)) got in
         let worst = Array.fold_left (fun m d -> max m (abs d)) 0 diff in
-        (worst, rms diff, rms want)
+        (* the samples ymfm puts near 0, and the worst of the others *)
+        let loud = ref 0 in
+        Array.iteri (fun i d -> if abs want.(i) > silent_step then loud := max !loud (abs d)) diff;
+        (worst, !loud, rms diff, rms want)
       in
       List.iter
         (fun (label, pick, want) ->
-          let worst, d, level = side pick want in
+          let worst, loud, d, level = side pick want in
           let ok, what =
             match c.kind with
             | Ref.Exact -> (worst <= exact_step, Printf.sprintf "worst %d, want <= %d" worst exact_step)
-            | Ref.Silent_half -> (worst <= silent_step, Printf.sprintf "worst %d, want <= %d" worst silent_step)
+            | Ref.Silent_half ->
+              ( worst <= silent_step && loud <= exact_step,
+                Printf.sprintf "worst %d near 0 (want <= %d), %d elsewhere (want <= %d)" worst
+                  silent_step loud exact_step )
             | Ref.Fm ->
               ( d <= fm_share *. level,
                 Printf.sprintf "difference rms %.0f of %.0f, want <= %.0f%%" d level (fm_share *. 100.) )
@@ -98,6 +106,14 @@ let test_routing () =
   check "a pair's second channel does not key alone" (peak a fst = 0);
   let a = run (pair @ [ (0xB0, 0x32) ]) 2000 in
   check "the first channel keys the second's operators" (peak a fst > 1000);
+  (* the pair comes out by the second channel's C0h bits (Nuked-OPL3
+     OPL3_ChannelSetupAlg; ymfm would take the first's): A on channel 0,
+     B on channel 3, heard on B only *)
+  let routed =
+    List.map (function 0xC0, _ -> (0xC0, 0x11) | 0xC3, _ -> (0xC3, 0x21) | w -> w) pair
+  in
+  let a = run (routed @ [ (0xB0, 0x32) ]) 2000 in
+  check "a pair comes out by its second channel's bits" (peak a snd > 1000 && peak a fst = 0);
   (* rhythm mode: the bass drum takes channel 6's output bits *)
   let a =
     run
