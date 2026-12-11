@@ -96,8 +96,19 @@ type t
 val load : known:known -> control:string -> pcm:string -> (t, error) result
 (** Tell the ROMs by SHA-1 and decode them. Every table of the map is
     checked to lie inside the control ROM, every wave inside the PCM
-    ROM and every timbre inside the control ROM, so a wrongly copied
-    map number stops here. *)
+    ROM and every timbre inside the control ROM, so a map number that
+    points outside its ROM stops here, whatever [known] holds. A wrong
+    number that still points inside the ROM is not caught; the real
+    table's numbers were copied by a script ({!Midi_mt32_known}).
+
+    Munt checks less: it goes on past a wave outside the PCM ROM and
+    does not check power-on programs, patch maxima or the models'
+    pairing. Two limits differ the other way: a compressed timbre may
+    end on the last byte of {!control_window} (Munt refuses it,
+    Synth.cpp:713; no real ROM does, as Munt reads all twelve), and a
+    compressed timbre's address past it is an error where Munt wraps it
+    in 16 bits (Synth.cpp:730-735; no real ROM is thought to, unchecked).
+    RFC 0009 「MT-32: LA 합성」 lists these. *)
 
 val control_window : int
 (** 65536: the device reads the first 64 KB of a control ROM; the
@@ -109,13 +120,15 @@ val model : t -> model
 val pcm_words : t -> int
 
 val pcm_word : t -> int -> int
-(** A PCM word 0-65535 with its bits in order. A PCM ROM stores the bits
+(** Word [i], [0 <= i < pcm_words t] (else [Invalid_argument]): 0-65535
+    with its bits in order. A PCM ROM stores the bits
     of each word shuffled; with [s] the first byte and [c] the second,
     the word is, from bit 15 down: s7 c6 s6 s5 s4 s3 s2 s1 s0 c5 c4 c3 c2
     c1 c0 c7. *)
 
 val waves : t -> int
 val wave : t -> int -> wave
+(** Wave [i], [0 <= i < waves t] (else [Invalid_argument]). *)
 
 val timbre_size : int
 (** 246: 14 common bytes and 4 partials of 58. *)
@@ -129,8 +142,8 @@ val timbres : t -> string
     64-127, bank M 128-191 (all zero; SysEx fills it), rhythm 192-255.
     Values above the timbre maximum are lowered to it, as the device
     does when it copies a timbre. A compressed timbre's muted partial
-    (bit [p] of byte 12 clear, [p] > 0) is a copy of the partial before
-    it. With {!Thirty} rhythm timbres, 222-251 repeat 192-221 and
+    (bit [p] of byte 12 clear, [p] > 0, the byte read after lowering)
+    is a copy of the partial before it. With {!Thirty} rhythm timbres, 222-251 repeat 192-221 and
     252-255 are zero. Padding is zero. *)
 
 val rhythm_keys : int

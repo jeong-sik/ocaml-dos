@@ -99,7 +99,7 @@ type t = {
 
 let control_window = 0x10000 (* Synth.h:75 CONTROL_ROM_SIZE *)
 
-(* PCM ROM sizes in bytes (Synth.cpp:878): 256 K words, or 512 K words
+(* PCM ROM sizes in bytes (Synth.cpp:797): 256 K words, or 512 K words
    for the 256-wave ROMs *)
 let pcm_small = 0x80000
 let pcm_large = 0x100000
@@ -143,11 +143,15 @@ let number_max = bank_size - 1
 
 exception Bad of error
 
-let byte s at = Char.code (String.unsafe_get s at)
+let byte s at = Char.code s.[at]
 let word_le s at = byte s at lor (byte s (at + 1) lsl 8)
 
+(* [size] bytes from [at] lie in the first 64 KB; no sum here can
+   overflow, whatever a known table holds. *)
+let inside ~at ~size = at >= 0 && size >= 0 && at <= control_window - size
+
 let table control table ~at ~size =
-  if at < 0 || at + size > control_window then raise (Bad (Table_outside table));
+  if not (inside ~at ~size) then raise (Bad (Table_outside table));
   String.sub control at size
 
 (* Synth.cpp:654-670 reads the 16 bits of a word in the order
@@ -169,6 +173,7 @@ let unshuffle pcm =
   Bytes.unsafe_to_string b
 
 let waves control map ~words =
+  if map.pcm_count < 0 || map.pcm_count > control_window / wave_entry then raise (Bad (Table_outside Wave_table));
   let entries = table control Wave_table ~at:map.pcm_table ~size:(map.pcm_count * wave_entry) in
   Array.init map.pcm_count (fun i ->
       let e = i * wave_entry in
@@ -186,39 +191,42 @@ let padded_max timbre_max =
   done;
   Bytes.unsafe_to_string b
 
-(* Copy [len] ROM bytes into timbre [slot] at [into], each lowered to its
-   maximum, as the device's own copy does (Synth.cpp:723-735). *)
-let put out ~max ~slot ~into control ~from ~len =
+(* Copy [len] ROM bytes from [from] into timbre [slot] at [into], each
+   lowered to its maximum: Munt lowers ROM timbres as it copies them
+   (Synth.cpp:706, 716, 742). *)
+let take out ~max ~slot ~fail control ~into ~from ~len =
+  if not (inside ~at:from ~size:len) then raise (Bad fail);
   for i = 0 to len - 1 do
     let v = min (byte control (from + i)) (byte max (into + i)) in
-    Bytes.set out ((slot * padded_timbre) + into + i) (Char.unsafe_chr v)
+    Bytes.set out ((slot * padded_timbre) + into + i) (Char.chr v)
   done
 
-(* Synth.cpp:696-720: partial 0 is always stored; a later partial whose
-   bit in the mute byte is clear is not, and takes the partial before. *)
-let compressed out ~max ~slot control ~at ~fail =
-  if at + common_size > control_window then raise (Bad fail);
-  put out ~max ~slot ~into:0 control ~from:at ~len:common_size;
+let rec popcount n = if n = 0 then 0 else (n land 1) + popcount (n lsr 1)
+
+(* A compressed timbre (Synth.cpp:696-700) stores the common bytes,
+   partial 0, then each later partial whose bit in the mute byte is set.
+   A partial not stored repeats the one before it, so partial [p] is
+   stored partial number (bits 1..p of the mute byte that are set). The
+   mute byte is read as lowered to its maximum. *)
+let compressed out ~max ~slot ~fail control ~at =
+  let take = take out ~max ~slot ~fail control in
+  take ~into:0 ~from:at ~len:common_size;
   let mute = Char.code (Bytes.get out ((slot * padded_timbre) + mute_byte)) in
-  let src = ref (at + common_size) in
   for p = 0 to partials - 1 do
-    if p <> 0 && (mute lsr p) land 1 = 0 then src := !src - partial_size
-    else if !src + partial_size > control_window then raise (Bad fail);
-    put out ~max ~slot ~into:(common_size + (p * partial_size)) control ~from:!src ~len:partial_size;
-    src := !src + partial_size
+    let stored = popcount (mute land ((1 lsl (p + 1)) - 2)) in
+    take
+      ~into:(common_size + (p * partial_size))
+      ~from:(at + common_size + (stored * partial_size))
+      ~len:partial_size
   done
 
 let bank out ~max control (b : bank) name ~first ~count =
   let addresses = table control name ~at:b.at ~size:(2 * count) in
   for i = 0 to count - 1 do
     let at = word_le addresses (2 * i) + b.offset in
-    let fail = Timbre_outside { bank = name; index = i } in
-    let slot = first + i in
-    if b.compressed then compressed out ~max ~slot control ~at ~fail
-    else begin
-      if at + timbre_size > control_window then raise (Bad fail);
-      put out ~max ~slot ~into:0 control ~from:at ~len:timbre_size
-    end
+    let slot = first + i and fail = Timbre_outside { bank = name; index = i } in
+    if b.compressed then compressed out ~max ~slot ~fail control ~at
+    else take out ~max ~slot ~fail control ~into:0 ~from:at ~len:timbre_size
   done
 
 (* Synth.cpp:822-860 *)

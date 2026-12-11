@@ -7,8 +7,8 @@
    map/offset/compressed, timbreR map/count, rhythmSettings/count,
    reserveSettings, panSettings, programSettings, rhythmMaxTable,
    patchMaxTable, systemMaxTable, timbreMaxTable. No real ROM was read
-   in this repository; Midi_mt32_rom.load checks every number against
-   the ROM it is given. *)
+   in this repository. Midi_mt32_rom.load stops on a number that points
+   outside the ROM it is given; a wrong number inside it would pass. *)
 
 open Midi_mt32_rom
 

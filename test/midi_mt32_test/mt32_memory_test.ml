@@ -80,13 +80,24 @@ let test_messages () =
   outcome "master volume" (send m (address system 22) [ 50 ]) (written []);
   checki "master volume set" (peek m (address system 22)) 50;
   outcome "bad checksum" (send ~spoil:1 m (address system 22) [ 60 ]) Bad_checksum;
+  (* off by 64: right in the low six bits only *)
+  outcome "checksum off by 64" (send ~spoil:64 m (address system 22) [ 60 ]) Bad_checksum;
   checki "bad checksum writes nothing" (peek m (address system 22)) 50;
   outcome "device 11h" (send ~device:0x11 m (address system 22) [ 60 ]) Ignored;
   outcome "GM System On" (Mem.sysex m "\x7E\x7F\x09\x01") Ignored;
+  (* a whole DT1 with another maker's number *)
+  let other_maker = Bytes.of_string (dt1 (address system 22) [ 60 ]) in
+  Bytes.set other_maker 0 '\x40';
+  outcome "not Roland" (Mem.sysex m (Bytes.to_string other_maker)) Ignored;
   outcome "D-50" (Mem.sysex m "\x41\x10\x14\x12\x10\x00\x16\x3C\x1E") Ignored;
   outcome "header only" (Mem.sysex m "\x41\x10\x16\x12") Ignored;
   outcome "checksum only" (Mem.sysex m "\x41\x10\x16\x12\x00") Ignored;
   outcome "RQ1" (send ~command:0x11 m (address system 22) [ 0; 0; 1 ]) (Other_command 0x11);
+  (* bytes of 80h or more are not MIDI data *)
+  let high = Bytes.of_string (dt1 (address system 22) [ 60 ]) in
+  Bytes.set high (Bytes.length high - 1) (Char.chr (Char.code (Bytes.get high (Bytes.length high - 1)) + 0x80));
+  outcome "checksum byte above 7Fh" (Mem.sysex m (Bytes.to_string high)) Ignored;
+  outcome "address FFh" (Mem.sysex m "\x41\x10\x16\x12\xFF\x00\x00\x01") Ignored;
   checki "nothing written" (peek m (address system 22)) 50;
   (* above the maximum: lowered to it *)
   outcome "volume 127" (send m (address system 22) [ 127 ]) (written []);
@@ -164,6 +175,14 @@ let test_channels () =
   checkl "rhythm channel" [ peek m (address patch_temp 8); peek m (address patch_temp (128 + 8)) ] [ 44; 80 ];
   outcome "rhythm setup" (send ~device:9 m 0x010004 [ 70; 90; 7; 0 ]) (written []);
   checkl "key 25" (peeks m (address rhythm_temp 4) 4) [ 70; 90; 7; 0 ];
+  (* rhythm setup is one area, written once however many parts the
+     channel plays: two bytes run past its end once *)
+  ignore (send m (address system 14) [ 1 ]);
+  outcome "rhythm setup on two parts"
+    (send ~device:1 m (address 0x010000 338) [ 1; 2; 3; 4 ])
+    (written ~dropped:2 []);
+  (* pan 1, reverb 2 lowered to 1 *)
+  checkl "key 108" (peeks m (address rhythm_temp 338) 2) [ 1; 1 ];
   (* a channel with no part: also part 1's place *)
   let m = fresh () in
   ignore (send ~device:0 m 0x000008 [ 55 ]);
@@ -210,6 +229,9 @@ let test_reset () =
   outcome "all reset" (send m 0x7F0000 []) Reset;
   check "power-on again" (dump m = power);
   scribble ();
+  let scribbled = dump m in
+  outcome "all reset, bad checksum" (send ~spoil:1 m 0x7F0000 []) Bad_checksum;
+  check "bad checksum resets nothing" (dump m = scribbled);
   outcome "one address byte" (Mem.sysex m (message [ 0x7F ])) Reset;
   check "power-on after one byte" (dump m = power);
   scribble ();

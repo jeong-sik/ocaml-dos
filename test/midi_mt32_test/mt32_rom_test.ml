@@ -73,11 +73,38 @@ let test_map_checks () =
       ("rhythm keys", { B.map with rhythm_keys = near_end }, Rhythm_keys);
       ("timbre maxima", { B.map with timbre_max = near_end }, Timbre_max);
       ("system maxima", { B.map with system_max = near_end }, System_max);
+      ("table before the ROM", { B.map with reserve = -4 }, Reserve);
+      ("no waves below 0", { B.map with pcm_count = -1 }, Wave_table);
+      ("waves past min_int", { B.map with pcm_count = (max_int / 4) + 1 }, Wave_table);
+      (* times 4 wraps to 4 *)
+      ("waves that wrap", { B.map with pcm_count = (1 lsl 61) + 1 }, Wave_table);
+    ];
+  (* a table may end on the last byte *)
+  let maxima_at at b = B.put b at B.timbre_max in
+  let last = R.control_window - List.length B.timbre_max in
+  check "table at the end loads" (Result.is_ok (load_edited ~map:{ B.map with timbre_max = last } (maxima_at last)));
+  expect_error "table one past the end"
+    (load_edited ~map:{ B.map with timbre_max = last + 1 } ignore)
+    (Table_outside Timbre_max);
+  (* offsets that a known table could hold, read nowhere *)
+  List.iter
+    (fun (name, map, bank) -> expect_error name (load_edited ~map ignore) (Timbre_outside { bank; index = 0 }))
+    [
+      ("bank A below the ROM", { B.map with bank_a = { B.map.bank_a with offset = -0x10000 } }, R.Bank_a);
+      ("bank A offset overflows", { B.map with bank_a = { B.map.bank_a with offset = max_int } }, Bank_a);
+      (* timbre 0 at max_int - 100: the end overflows *)
+      ("bank A far offset", { B.map with bank_a = { B.map.bank_a with offset = max_int - B.a_at - 100 } }, Bank_a);
+      ("bank B below the ROM", { B.map with bank_b = { B.map.bank_b with offset = -0x10000 } }, Bank_b);
+      ( "bank B far offset",
+        { B.map with bank_b = { B.map.bank_b with offset = max_int - (B.b_at - B.map.bank_b.offset) - 5 } },
+        Bank_b );
     ];
   (* wave 3 at 0x20000 words, 0x40000 long: past the 256 K words *)
   expect_error "wave outside" (load_edited (fun b -> B.put b (B.map.pcm_table + 12) [ 0x40; 0x70 ])) (Wave_outside 3);
-  (* the last word that fits, as wave 2 already is, loads *)
+  (* the last word that fits, as wave 2 already is, loads; one unit
+     longer does not *)
   check "wave at the end loads" (Result.is_ok (load_edited ignore));
+  expect_error "wave one unit past the end" (load_edited (fun b -> B.put b (B.map.pcm_table + 9) [ 0x10 ])) (Wave_outside 2);
   expect_error "bank A timbre outside"
     (load_edited (fun b -> B.put_word b (B.map.bank_a.at + 10) (R.control_window - R.timbre_size + 1)))
     (Timbre_outside { bank = Bank_a; index = 5 });
@@ -100,19 +127,37 @@ let test_map_checks () =
   expect_error "bank B timbre one past the end"
     (load_edited (compressed_at (R.control_window - full + 1)))
     (Timbre_outside { bank = Bank_b; index = 3 });
-  expect_error "program above 127" (load_edited (fun b -> B.put b (B.map.programs + 2) [ 200 ]))
-    (Program_outside { part = 2; program = 200 });
+  expect_error "program above 127" (load_edited (fun b -> B.put b (B.map.programs + 2) [ 128 ]))
+    (Program_outside { part = 2; program = 128 });
   expect_error "patch maximum" (load_edited (fun b -> B.put b B.map.patch_max [ 4 ])) (Patch_maximum { cell = 0; value = 4 });
   expect_error "patch maximum number" (load_edited (fun b -> B.put b (B.map.patch_max + 1) [ 64 ]))
     (Patch_maximum { cell = 1; value = 64 })
 
-(* Synth.cpp:654-670 as Munt states it: output bit 15 - u is input bit
-   order.(u), counted from bit 7 of the first byte. *)
-let order = [| 0; 9; 1; 2; 3; 4; 5; 6; 7; 10; 11; 12; 13; 14; 15; 8 |]
+(* The word's bits from 15 down, as midi_mt32_rom.mli states them;
+   [s] is the first byte, [c] the second. *)
+type source = S of int | C of int
+
+let layout = [ S 7; C 6; S 6; S 5; S 4; S 3; S 2; S 1; S 0; C 5; C 4; C 3; C 2; C 1; C 0; C 7 ]
 
 let unshuffled s c =
-  let bit n = if n < 8 then (s lsr (7 - n)) land 1 else (c lsr (15 - n)) land 1 in
-  Array.fold_left ( lor ) 0 (Array.mapi (fun u n -> bit n lsl (15 - u)) order)
+  List.fold_left (fun w b -> (w lsl 1) lor match b with S n -> (s lsr n) land 1 | C n -> (c lsr n) land 1) 0 layout
+
+(* The fact the layout restates: Munt (Synth.cpp:660) lists the source
+   bit of output bits 15..0, counting from bit 7 of [s] as 0 to bit 0
+   of [c] as 15. *)
+let test_layout () =
+  checkl "layout is Munt's order"
+    (List.map (function S n -> 7 - n | C n -> 15 - n) layout)
+    [ 0; 9; 1; 2; 3; 4; 5; 6; 7; 10; 11; 12; 13; 14; 15; 8 ]
+
+(* every word of the ROM, the last included *)
+let words_wrong t =
+  let wrong = ref 0 in
+  for i = 0 to R.pcm_words t - 1 do
+    let s, c = B.pcm_pair i in
+    if R.pcm_word t i <> unshuffled s c then incr wrong
+  done;
+  !wrong
 
 let test_pcm t =
   checki "PCM words" (R.pcm_words t) (B.pcm_bytes / 2);
@@ -121,6 +166,7 @@ let test_pcm t =
     if R.pcm_word t i <> unshuffled (i lsr 8) (i land 0xFF) then incr wrong
   done;
   checki "every byte pair's word" !wrong 0;
+  checki "every word" (words_wrong t) 0;
   (* single bits, written out: s7 c6 s6..s0 c5..c0 c7 *)
   checki "s bit 7 -> 15" (R.pcm_word t 0x8000) 0x8000;
   checki "c bit 7 -> 0" (R.pcm_word t 0x0080) 0x0001;
@@ -146,14 +192,20 @@ let clamp l = List.mapi (fun i v -> min v padded_max.(i)) l
 let timbre t i = List.init R.timbre_size (fun j -> Char.code (R.timbres t).[(i * R.padded_timbre) + j])
 let padding t i = String.sub (R.timbres t) ((i * R.padded_timbre) + R.timbre_size) (R.padded_timbre - R.timbre_size)
 
-(* A compressed timbre, rebuilt another way: partial p is the stored
-   partial counted by the mute bits 1..p. *)
+(* A compressed timbre, rebuilt by walking the partials: partial 0 and
+   each partial whose mute bit is set take the next stored partial; the
+   others repeat the partial before. The device reads the mute byte
+   lowered to its maximum. *)
 let decompressed ~timbre ~mute =
-  B.common ~timbre ~mute
-  @ List.concat
-      (List.init 4 (fun p ->
-           let k = B.popcount (mute land ((1 lsl (p + 1)) - 2)) in
-           B.partial ~timbre ~stored:k))
+  let bits = min mute B.mute_max in
+  let rec walk p next last =
+    if p = 4 then []
+    else if p = 0 || (bits lsr p) land 1 = 1 then
+      let partial = B.partial ~timbre ~stored:next in
+      partial :: walk (p + 1) (next + 1) partial
+    else last :: walk (p + 1) next last
+  in
+  B.common ~timbre ~mute @ List.concat (walk 0 0 [])
 
 let test_timbres t =
   let bad = ref [] in
@@ -162,7 +214,7 @@ let test_timbres t =
     expect "bank A" i (B.uncompressed ~timbre:i);
     expect "bank B" (64 + i) (decompressed ~timbre:(64 + i) ~mute:(B.b_mute i))
   done;
-  for i = 0 to B.rhythm_count - 1 do
+  for i = 0 to B.rhythm_count_of B.map - 1 do
     expect "rhythm" (192 + i) (decompressed ~timbre:(192 + i) ~mute:(B.rhythm_mute i));
     expect "rhythm repeat" (222 + i) (decompressed ~timbre:(192 + i) ~mute:(B.rhythm_mute i))
   done;
@@ -179,7 +231,29 @@ let test_timbres t =
   done;
   (* the source has values above the maxima, so clamping happened *)
   check "some cell clamped" (timbre t 0 <> B.uncompressed ~timbre:0);
-  checki "a compressed timbre's mute byte" (List.nth (timbre t 75) 12) (B.b_mute 11)
+  checki "a compressed timbre's mute byte" (List.nth (timbre t 75) 12) (B.b_mute 11);
+  (* mute byte 50h is read as 15: all four partials stored *)
+  checki "mute above its maximum" (List.nth (timbre t 127) 12) 15;
+  check "mute above its maximum: partial 3 its own"
+    (List.filteri (fun j _ -> j >= 14 + (3 * 58)) (timbre t 127)
+    <> List.filteri (fun j _ -> j >= 14 && j < 14 + 58) (timbre t 127))
+
+(* A CM-32L's shape: 256 waves, a 1 MB PCM ROM, 64 rhythm timbres and
+   no repeat. *)
+let test_wide () =
+  let t = B.wide_rom () in
+  check "wide model" (R.model t = Cm32l);
+  checki "wide PCM words" (R.pcm_words t) (B.wide_pcm_bytes / 2);
+  checki "wide waves" (R.waves t) 256;
+  checki "wide every word" (words_wrong t) 0;
+  let last = R.wave t 255 in
+  checkl "last wave" [ last.address; last.length; Bool.to_int last.looped; last.pitch ] [ 0x7F800; 0x800; 1; 765 ];
+  let bad = ref 0 in
+  for i = 0 to 63 do
+    if timbre t (192 + i) <> clamp (decompressed ~timbre:(192 + i) ~mute:(B.rhythm_mute i)) then incr bad
+  done;
+  checki "wide rhythm timbres" !bad 0;
+  check "wide rhythm 60 not silent" (timbre t 252 <> List.init R.timbre_size (fun _ -> 0))
 
 let test_tables t =
   let bytes s = List.init (String.length s) (fun i -> Char.code s.[i]) in
@@ -232,6 +306,8 @@ let run () =
   test_sha1 ();
   test_known ();
   test_map_checks ();
+  test_layout ();
+  test_wide ();
   let t = B.rom () in
   test_pcm t;
   test_timbres t;

@@ -55,19 +55,26 @@ val create : Midi_mt32_rom.t -> t
     MIDI channels 2-10 for parts 1-8 and rhythm. *)
 
 val sysex : t -> string -> outcome
-(** A message as {!Midi_parser.Sysex} gives it: the bytes between F0h
-    and F7h. The checksum makes the address, the data and itself sum to
+(** A message as {!Midi_parser.Sysex} gives it: the 7-bit bytes between
+    F0h and F7h. A byte of 80h or more is not MIDI data; such a message
+    is {!Ignored}. The checksum makes the address, the data and itself sum to
     a multiple of 128. Device number 10h writes the address as given.
     Device 00h-0Fh is MIDI channel 1-16 and writes for each part on
     that channel: 00 xx xx goes to that part's patch temp, 02 xx xx to
     its timbre temp, 01 xx xx to rhythm setup. A channel with no part
     writes at part 1's place, as does the rhythm part (Munt does both;
-    unchecked on a device). *)
+    unchecked on a device).
+
+    Munt also writes DAT (42h), the data command of the handshake
+    protocol, as DT1. This module leaves it: a handshake needs answers
+    and this machine has no MIDI IN. *)
 
 val program : t -> part:int -> int -> change list
-(** Program change on part 0-7: patch memory [program] becomes the
-    part's patch, and its timbre is copied into timbre temp. The rhythm
-    part (8) has no program. *)
+(** Program change on part 0-7: patch memory [program] (0-127) becomes
+    the part's patch, and its timbre is copied into timbre temp. The
+    rhythm part (8) has no program and gives [[]] for any number. On
+    parts 0-7 a program outside 0-127 raises [Invalid_argument], and so
+    does a part outside 0-8. *)
 
 val reset : t -> unit
 (** Back to the power-on state, as an All Reset message does. *)

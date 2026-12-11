@@ -24,16 +24,16 @@ let key_size = 4
 let system_size = 23
 let user_timbres = 64
 let bank_m = 128
-let display_size = 0x4013
 
-type kind = Patch_temp | Rhythm_temp | Timbre_temp | Patches | Timbres | System | Display
+type kind = Patch_temp | Rhythm_temp | Timbre_temp | Patches | Timbres | System
 type region = { kind : kind; start : int; entry : int; entries : int }
 
 let patch_temp_at = linear 0x030000
 let rhythm_temp_at = linear 0x030110
 let timbre_temp_at = linear 0x040000
 
-(* MemoryRegion.h:95-127 *)
+(* MemoryRegion.h:95-117. The display (20 00 00) is not kept: a write
+   there is dropped like one to no area. *)
 let regions =
   [
     { kind = Patch_temp; start = patch_temp_at; entry = patch_temp_size; entries = all_parts };
@@ -42,7 +42,6 @@ let regions =
     { kind = Patches; start = linear 0x050000; entry = patch_size; entries = patches };
     { kind = Timbres; start = linear 0x080000; entry = R.padded_timbre; entries = user_timbres };
     { kind = System; start = linear 0x100000; entry = system_size; entries = 1 };
-    { kind = Display; start = linear 0x200000; entry = display_size; entries = 1 };
   ]
 
 let region_end r = r.start + (r.entry * r.entries)
@@ -180,16 +179,14 @@ let reset t =
   blit_areas ~src:t.power ~dst:t.now;
   t.tune <- 0
 
-(* Where an area's bytes are kept and its maxima (MemoryRegion.h); the
-   display is not kept. *)
+(* Where an area's bytes are kept and its maxima (MemoryRegion.h) *)
 let store t = function
-  | Patch_temp -> Some (t.now.patch_temp, 0, R.patch_max t.rom)
-  | Rhythm_temp -> Some (t.now.rhythm_temp, 0, R.rhythm_max t.rom)
-  | Timbre_temp -> Some (t.now.timbre_temp, 0, R.timbre_max t.rom)
-  | Patches -> Some (t.now.patches, 0, R.patch_max t.rom)
-  | Timbres -> Some (t.now.timbres, bank_m * R.padded_timbre, R.timbre_max t.rom)
-  | System -> Some (t.now.system, 0, R.system_max t.rom)
-  | Display -> None
+  | Patch_temp -> (t.now.patch_temp, 0, R.patch_max t.rom)
+  | Rhythm_temp -> (t.now.rhythm_temp, 0, R.rhythm_max t.rom)
+  | Timbre_temp -> (t.now.timbre_temp, 0, R.timbre_max t.rom)
+  | Patches -> (t.now.patches, 0, R.patch_max t.rom)
+  | Timbres -> (t.now.timbres, bank_m * R.padded_timbre, R.timbre_max t.rom)
+  | System -> (t.now.system, 0, R.system_max t.rom)
 
 let range lo hi = List.init (max 0 (hi - lo + 1)) (fun i -> lo + i)
 
@@ -216,21 +213,19 @@ let effects t r ~off ~len =
         let cell = channel_cell + p in
         if off <= cell && cell < off + len then Some (Assignment_touched p) else None)
       (range 0 rhythm_part)
-  | Rhythm_temp | Timbre_temp | Patches | Timbres | Display -> []
+  | Rhythm_temp | Timbre_temp | Patches | Timbres -> []
 
 (* Store [len] bytes of [data] from [pos] at [a], which lies in [r] with
-   [len] bytes of room; returns the changes and the bytes dropped. *)
+   [len] bytes of room, and return the changes. *)
 let write_area t r ~a data ~pos ~len =
-  match store t r.kind with
-  | None -> ([], len)
-  | Some (bytes, base, maxima) ->
-    let off = a - r.start in
-    for i = 0 to len - 1 do
-      let o = off + i in
-      let m = Char.code maxima.[o mod r.entry] in
-      if m <> 0 then Bytes.set_uint8 bytes (base + o) (min (Char.code data.[pos + i]) m)
-    done;
-    (effects t r ~off ~len, 0)
+  let bytes, base, maxima = store t r.kind in
+  let off = a - r.start in
+  for i = 0 to len - 1 do
+    let o = off + i in
+    let m = Char.code maxima.[o mod r.entry] in
+    if m <> 0 then Bytes.set_uint8 bytes (base + o) (min (Char.code data.[pos + i]) m)
+  done;
+  effects t r ~off ~len
 
 (* Synth.cpp:1626-1646: area after area until the data ends or no area
    holds the address *)
@@ -241,8 +236,8 @@ let rec global t a data ~pos ~len (changes, dropped) =
     | None -> (changes, dropped + len)
     | Some r ->
       let n = min len (region_end r - a) in
-      let c, d = write_area t r ~a data ~pos ~len:n in
-      global t (a + n) data ~pos:(pos + n) ~len:(len - n) (List.rev_append c changes, dropped + d)
+      let c = write_area t r ~a data ~pos ~len:n in
+      global t (a + n) data ~pos:(pos + n) ~len:(len - n) (List.rev_append c changes, dropped)
 
 let parts_of_channel t channel =
   List.filter (fun p -> Bytes.get_uint8 t.now.system (channel_cell + p) = channel) (range 0 rhythm_part)
@@ -279,7 +274,13 @@ let sysex t s =
   let n = String.length s in
   let b i = Char.code s.[i] in
   (* a header and at least one byte with the checksum *)
-  if n < header + 2 || b 0 <> roland || b 2 <> mt32_model || b 1 > global_device then Ignored
+  if
+    n < header + 2
+    || b 0 <> roland
+    || b 2 <> mt32_model
+    || b 1 > global_device
+    || String.exists (fun c -> Char.code c > seven_bits) s
+  then Ignored
   else begin
     let sum = ref 0 in
     for i = header to n - 1 do
@@ -294,9 +295,8 @@ let peek t address =
   let a = linear address in
   match find a with
   | None -> None
-  | Some r -> (
-    match store t r.kind with
-    | None -> None
-    | Some (bytes, base, _) -> Some (Bytes.get_uint8 bytes (base + a - r.start)))
+  | Some r ->
+    let bytes, base, _ = store t r.kind in
+    Some (Bytes.get_uint8 bytes (base + a - r.start))
 
 let master_tune t = t.tune
