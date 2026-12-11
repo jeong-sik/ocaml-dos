@@ -1,5 +1,6 @@
-(** A Sound Blaster 2.0 DSP (version 2.01) at port 220h: its ports, its
-    timing, and what its DAC puts out ({!output_at}). The card plays
+(** A Sound Blaster 2.0 DSP (version 2.01) or Pro 2 DSP (3.02) at port
+    220h: its ports, its timing, and what its DACs put out ({!output_at}).
+    The card plays
     through DMA channel 1 and asks on IRQ 7. The module stands alone: a caller hands it the DMA controller
     and memory, and turns a [true] from {!advance} into an IRQ.
 
@@ -34,6 +35,18 @@
     bytes) raise it. A raise while the last one is not yet acknowledged
     through 22Eh is lost, as on the card's line into an edge-triggered PIC.
 
+    {b SB Pro 2.} The same DSP commands, E1h answering 3.02, and a CT1345
+    mixer at 224h (index) and 225h (value): 00h resets it, 04h voice, 0Ah
+    microphone, 0Ch input, 0Eh stereo switch and output filter, 22h
+    master, 26h FM, 28h CD, 2Eh line. A register reads back what it
+    keeps of a write, with bits 4 and 0 of the volumes and 0Eh reading 1;
+    00h reads 00h, an index with no register 0Ah, as DOSBox reads them.
+    Reset and power-on put voice, master, FM and CD at full volume and
+    the rest at 0. A DSP reset leaves the mixer alone. With 0Eh bit 1 set,
+    the 8-bit DMA bytes alternate between the DACs, the first after a
+    reset going right ({!output_at}). The SB 2.0 has no mixer: 224h and
+    225h are not its ports.
+
     {b Sources.} DOSBox-staging [src/hardware/audio/soundblaster.cpp]
     (command lengths, reset delay, 0E0h/0E1h/0D8h/0F8h answers, the
     auto-init to single-cycle handoff, the lost IRQ) and 86Box
@@ -49,9 +62,12 @@
 
 type t
 
-type model = Sb2
-(** The card (RFC 0008). [Sb2] is the Sound Blaster 2.0 described above;
-    the SB Pro 2 and SB16 come with their own stages. *)
+type model = Sb2 | Sb_pro2
+(** The card (RFC 0008): the Sound Blaster 2.0 or the Sound Blaster Pro 2
+    described above. The SB16 comes with its own stage. *)
+
+val model_names : (string * model) list
+(** The names command lines give the models: [2], [pro2]. *)
 
 val create : model -> t
 (** Power-on: as after a reset whose AAh was already read (DOSBox's init
@@ -62,16 +78,18 @@ val model : t -> model
 
 val blaster : model -> string
 (** The card's resources as the [BLASTER] variable writes them, without
-    the MPU-401 field: [A220 I7 D1 T3] for the SB 2.0 (port, IRQ, DMA
-    channel, type; Creative's install program writes the same). *)
+    the MPU-401 field: [A220 I7 D1 T3] for the SB 2.0, [A220 I7 D1 T4]
+    for the SB Pro 2 (port, IRQ, DMA channel, type; Creative's install
+    program writes the same). *)
 
 val port_in : t -> int -> int option
-(** A read of 226h, 22Ah, 22Ch or 22Eh; [None] for any other port. *)
+(** A read of 226h, 22Ah, 22Ch or 22Eh, or on an SB Pro 2 224h or 225h;
+    [None] for any other port. *)
 
 val port_out : t -> hz:int -> now:int -> int -> int -> bool
-(** A write to 226h or 22Ch at CPU cycle [now]; [false] for any other
-    port. [hz] is the CPU's cycles per second: the DSP's delays and byte
-    rate are in microseconds. *)
+(** A write to 226h or 22Ch, or on an SB Pro 2 224h or 225h, at CPU cycle
+    [now]; [false] for any other port. [hz] is the CPU's cycles per
+    second: the DSP's delays and byte rate are in microseconds. *)
 
 val due_at : t -> int
 (** The CPU cycle of the DSP's next event, [max_int] when none is
@@ -90,13 +108,26 @@ val advance : t -> hz:int -> now:int -> dma:Dos_dma.t -> mem:Bytes.t -> bool
 
 (** {1 Sound (RFC 0006)} *)
 
-val output_at : t -> int -> int * int
-(** [output_at t c]: what the DSP's DAC puts out at CPU cycle [c],
-    -128..127, and the first cycle after [c] at which that may change by
-    itself ([max_int] when it holds). The value is an 8-bit sample less
-    80h, or 0 while the speaker is off (D3h, a reset, power-on; DOSBox
-    [init_speaker_state] for an SB Pro and before). The last sample holds
-    after a block ends.
+val output_at : t -> int -> int * int * int
+(** [output_at t c]: what the left and the right DAC put out at CPU cycle
+    [c], -128..127 each, and the first cycle after [c] at which either may
+    change by itself ([max_int] when both hold). A value is an 8-bit
+    sample less 80h, or 0 while the speaker is off (D3h, a reset,
+    power-on; DOSBox [init_speaker_state] for an SB Pro and before). The
+    last sample holds after a block ends. Both DACs play the same, except
+    for the 8-bit DMA bytes of an SB Pro 2 with its stereo switch on.
+
+    Stereo (RFC 0008): each such byte goes to one DAC at its own cycle,
+    right, left, right, ... The side moves on with every byte, across
+    blocks; only a DSP reset sends it back to the right, so an odd block
+    leaves the next one starting on the left. When the first DMA byte
+    after a reset belongs to a one-byte block, it does not play and moves
+    no side: a program that sends one byte before its stereo stream, as
+    Creative advises, gets the stream's first byte on the right
+    (DOSBox-staging [first_transfer], issue 2942). The Guide's page 4-7
+    says the first byte goes left; DOSBox-staging plays a frame's first
+    byte right, and this model follows it. 10h bytes, ADPCM and mono
+    transfers play on both DACs and move no side.
 
     ADPCM (RFC 0008): a reference byte (the first byte of 75h, 77h, 17h,
     7Dh, 7Fh, 1Fh) is a sample: it plays as one, sets the decoder's
@@ -113,15 +144,33 @@ val output_at : t -> int -> int * int
     last change told through {!on_output}. *)
 
 val on_output : t -> (int -> unit) -> unit
-(** [on_output t f]: [f at] runs just before {!output_at} changes in a
-    way it did not foretell, at CPU cycle [at] — a DMA byte at its own
-    time, a 10h byte, D1h, D3h, a reset. [at] never goes back. The DAC
-    and the ADPCM decoder are sound, not machine state: a snapshot does
-    not carry them. A restored DSP starts at 80h in row 0 and takes the
-    next byte of a restored ADPCM block as codes, so its ADPCM values are
-    off until the next reference byte, which only a new 75h, 77h, 17h,
-    7Dh, 7Fh or 1Fh sends (RFC 0008: the SB 2.0 record keeps today's
-    bytes). *)
+(** [on_output t f]: [f at] runs just before {!output_at} or the gains
+    change in a way they did not foretell, at CPU cycle [at] — a DMA byte
+    at its own time, a 10h byte, D1h, D3h, a reset, a mixer write. [at]
+    never goes back. The DACs are sound, not machine state: a snapshot
+    does not carry them, and a restored DSP's DACs start at rest.
+
+    The ADPCM decoder of an SB 2.0 is not carried either (RFC 0008: its
+    record keeps today's bytes). A restored SB 2.0 starts it at 80h in
+    row 0 and takes the next byte of a restored ADPCM block as codes, so
+    its ADPCM values are off until the next reference byte, which only a
+    new 75h, 77h, 17h, 7Dh, 7Fh or 1Fh sends. An SB Pro 2's record carries
+    the decoder, the stereo side and the first-byte mark, so a restored
+    Pro 2 plays on as the saved one would. *)
+
+val gain_unity : int
+(** The gain that leaves a level as it is: 2{^24}. *)
+
+val dac_gains : t -> int * int
+(** The left and right gain on the DACs, out of {!gain_unity}: the voice
+    volume (04h) times the master volume (22h). Step n of 7 is
+    [-(7 - n) x 11/3] dB, step 0 -46dB, after the Guide's 0 to 7 as -46dB
+    to 0dB with step 4 at -11dB. Full volume, as after a reset, is
+    {!gain_unity}, so an SB Pro 2 whose mixer is never set sounds as loud
+    as an SB 2.0. The SB 2.0 is always at {!gain_unity}. *)
+
+val fm_gains : t -> int * int
+(** The same for the FM chip: the FM volume (26h) times the master. *)
 
 (** {1 Snapshot} *)
 

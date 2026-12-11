@@ -25,12 +25,26 @@ let register t reg = match slot t reg with Some i -> Bytes.get_uint8 t.regs i | 
 
 module C = Dos_snap_codec
 
+(* The first bank as the OPL2 has always written it; an OPL3's second
+   bank follows, a byte a register. *)
 let write_state w t =
   for reg = 0 to register_count - 1 do
     C.put w ~what:"OPL2 register" C.byte (Bytes.get_uint8 t.regs reg)
-  done
+  done;
+  match t.chip with
+  | Opl2 -> ()
+  | Opl3 ->
+    for reg = bank to bank + register_count - 1 do
+      C.put_u8 w ~what:"OPL3 register" C.byte (Bytes.get_uint8 t.regs reg)
+    done
 
 let read_state r t =
   for reg = 0 to register_count - 1 do
     Bytes.set_uint8 t.regs reg (C.get r ~what:"OPL2 register" C.byte)
-  done
+  done;
+  match t.chip with
+  | Opl2 -> ()
+  | Opl3 ->
+    for reg = bank to bank + register_count - 1 do
+      Bytes.set_uint8 t.regs reg (C.get_u8 r ~what:"OPL3 register" C.byte)
+    done
