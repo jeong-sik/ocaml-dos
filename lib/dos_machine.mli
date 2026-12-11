@@ -29,7 +29,8 @@ val create :
     답하지 않으므로 그 게임은 답을 기다린다.
 
     [sound_blaster] 를 주면(기본 아님) 220h·IRQ 7·DMA 1 에 그 Sound Blaster 를
-    꽂는다([Dos_sb.Sb2] 는 SB 2.0, [Dos_sb.Sb_pro2] 는 FM 이 OPL3 인 SB Pro 2).
+    꽂는다([Dos_sb.Sb2] 는 SB 2.0, [Dos_sb.Sb_pro2] 는 FM 이 OPL3 인 SB Pro 2,
+    [Dos_sb.Sb16] 은 16비트 DMA 5 와 두 번째 DMA 제어기를 가진 SB16).
     기본으로 꺼 둔다 — 카드를 찾은 게임이
     모델에 없는 전송을 고르면 IRQ 를 기다리다 멈추기 때문이다. 카드를 꽂은
     기계는 프로그램을 실을 때 루트 환경에 [BLASTER] 를 둔다

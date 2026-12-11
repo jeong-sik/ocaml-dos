@@ -227,7 +227,8 @@ let () =
                (fun m -> sb_model := m; sound_blaster := true)
                (List.assoc_opt s Dos_sb.model_names) ),
        "  꽂을 Sound Blaster 를 고르고 꽂는다: 2 는 SB 2.0(--sound-blaster 와 같다), pro2 는 \
-        SB Pro 2(DSP 3.02, CT1345 믹서, 스테레오, OPL3)");
+        SB Pro 2(DSP 3.02, CT1345 믹서, 스테레오, OPL3), 16 은 SB16(DSP 4.05, 16비트 DMA 5, \
+        OPL3)");
       ("--clock", Arg.Set_string clock,
        "Y-M-D,H:M:S  게스트가 보는 기준시각 (기본 1990-1-1,8:0:0)");
       ("--out", Arg.Set_string out, "PREFIX  PPM 덤프 접두어");
