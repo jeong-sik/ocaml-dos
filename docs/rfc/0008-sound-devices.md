@@ -203,7 +203,7 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
 | 1 | `feat/sb-adpcm` | DSP 의 ADPCM 해독, 출력을 「값과 다음 변화」로. 스냅숏은 그대로 | 참조 바이트와 코드의 DAC 값과 시각, 걸음 줄의 오르내림, 끝에서 자르기, 스냅숏 바이트가 그대로 |
 | 2a | `feat/stereo-mixer` | `Dos_audio` 왼쪽·오른쪽 적분, `start_audio ?channels`, `dosboot`·`dosplay` 스테레오 WAV | 모노 원천의 바이트가 그대로, 한쪽 원천의 스테레오·모노 표본 |
 | 2b | `feat/opl3-synth` | `Dos_opl` 둘째 뱅크와 OPL3 합성. 포트에는 아직 잇지 않는다 | ymfm `ymf262` 기준 표본, 파형 4-7, 4연산자 넷, 좌우 |
-| 2c | `feat/sb-model` | `?sound_blaster` 를 `Dos_sb.model` 로, 코덱의 한 바이트 정수, 스냅숏 모델 바이트, `BLASTER` | 형식 45 세이브 읽기, SB 2.0 기계의 바이트가 그대로 |
+| 2c | `feat/sb-model` | `?sound_blaster` 를 `Dos_sb.model` 로, 코덱의 한 바이트 정수, 스냅숏 모델 바이트, `BLASTER` | 형식 45 세이브 읽기, 갓 만든 기계의 바이트가 그대로(SB 를 꽂고 프로그램을 실으면 RAM 에 `BLASTER` 가 더 들어간다) |
 | 2d | `feat/sbpro-opl3` | SB Pro 2 카드, CT1345 믹서, 스테레오 PCM, OPL3 배선, 모델 2 기록과 OPL3 둘째 뱅크 기록 | 상태 포트 00h, 스테레오 바이트 순서, 볼륨, 모델 2 세이브 왕복 |
 | 3a | `feat/dma-second-controller` | 두 번째 8237 | 워드 주소·카운트·페이지, TC |
 | 3b | `feat/sb16` | DSP 4.05, Bxh·Cxh, 41h, CT1745, 22Fh, 모델 3 기록과 DMA2 기록 | 16비트 부호·스테레오 표본, IRQ 종류, 믹서 82h, 모델 3 세이브 왕복 |

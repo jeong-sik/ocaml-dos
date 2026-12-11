@@ -36,7 +36,8 @@ val load_com : ?name:string -> ?tail:string -> Dos_state.t -> string -> unit
     [name] 은 C: 루트 디렉터리의 파일 이름(예: [GAME.COM])이다. 주면 환경
     블록 꼬리에 워드 1 과 [C:\GAME.COM] 을 쓴다 — C 런타임의 argv[0] 이
     이것이다. 없으면 꼬리를 쓰지 않는다. 0x500 의 환경 자리(256 바이트)를
-    넘는 이름은 [Invalid_argument].
+    넘는 이름은 [Invalid_argument]. 자리는 환경 문자열과 나눠 쓰므로 카드를
+    꽂아 BLASTER 가 붙은 기계는 받는 이름이 그만큼 짧다.
 
     [tail] 은 명령 이름 바로 뒤 글자들이다("GAME a" 면 [" a"]). PSP:80h 에
     길이, 81h 부터 글자와 0Dh 를 쓴다. 없으면 빈 꼬리다. 126 바이트를

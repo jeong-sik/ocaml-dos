@@ -44,6 +44,7 @@ let put_u8 w ~what r n =
   if not (within r n) then
     raise (Unsaveable (Printf.sprintf "%s = %d is outside %d..%d" what n r.lo r.hi));
   Buffer.add_char w (Char.chr n)
+
 let put_string w s = put w ~what:"string length" count (String.length s); Buffer.add_string w s
 let put_bytes w b = put_string w (Bytes.unsafe_to_string b)
 

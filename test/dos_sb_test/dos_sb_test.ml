@@ -431,8 +431,14 @@ let test_machine_snapshot () =
 
 (* RFC 0008 stage 2c: the card is a model byte where format 45 had a
    bool. Two fresh machines, one with an SB 2.0, first differ at that
-   byte: 0 and 1, the bool's bytes, so older saves read the same. A byte
-   naming no model is refused. *)
+   byte: 0 and 1, the bool's bytes. Their payloads are the ones the core
+   before the models wrote (59db1cda), so its saves read the same and a
+   machine without a new device writes the same bytes. A byte naming no
+   model is refused.
+
+   The digests change when a fresh machine's state changes on purpose
+   (its BIOS data, say); then record them again from the core before the
+   change and say why in the commit. *)
 module C = Dos_snap_codec
 
 let snapshot_header_len = String.length "OCAML-DOS-SNAPSHOT\000" + 8 + 32 + 16
@@ -449,6 +455,12 @@ let with_payload_byte s i v =
   let payload = Bytes.to_string payload in
   String.sub s 0 (snapshot_header_len - 16) ^ Digest.string payload ^ payload
 
+let card_less_payload = "1d287d341684b2f7dad4658eb14182a4"
+let sb2_payload = "a13f99e2b06b8673bff79de2f18d3d3e"
+
+let payload_digest s =
+  Digest.to_hex (Digest.string (String.sub s snapshot_header_len (String.length s - snapshot_header_len)))
+
 let test_model_byte () =
   let one f = let w = C.writer () in f w; C.contents w in
   let r = C.range 0 1 in
@@ -459,6 +471,8 @@ let test_model_byte () =
   let at = first_diff snapshot_header_len in
   check_int "no card writes 0" (Char.code none.[at]) 0;
   check_int "an SB 2.0 writes 1" (Char.code sb2.[at]) 1;
+  check "a card-less machine's payload as before the models" (payload_digest none = card_less_payload);
+  check "an SB 2.0 machine's payload as before the models" (payload_digest sb2 = sb2_payload);
   List.iter
     (fun v ->
       match Dos_snapshot.restore (with_payload_byte sb2 (at - snapshot_header_len) v) with
@@ -467,34 +481,26 @@ let test_model_byte () =
       | Ok _ -> check (Printf.sprintf "model %d refused" v) false)
     [ 2; 3; 0xFF ]
 
-(* The strings of the root environment at 0x500, before the program-name
-   tail. *)
-let root_env m =
-  let base = 0x5000 in
-  let rec strings acc i =
-    let rec until_nul j = if Bytes.get m.Dos_state.mem j = '\000' then j else until_nul (j + 1) in
-    if Bytes.get m.Dos_state.mem i = '\000' then List.rev acc
-    else
-      let e = until_nul i in
-      strings (Bytes.sub_string m.Dos_state.mem i (e - i) :: acc) (e + 1)
-  in
-  strings [] base
-
+(* The root environment at 0x500 with the program-name tail: the strings,
+   the empty one that ends them, the word 1 and the name. *)
 let int20 = "\xCD\x20"
+let tail = "\000\001\000C:\\GAME.COM\000"
+let comspec = "COMSPEC=C:\\COMMAND.COM\000"
 
 let test_blaster () =
-  let env ?mpu401 ?sound_blaster () =
+  let env ?mpu401 ?sound_blaster want =
     let m = Dos_machine.create ?mpu401 ?sound_blaster () in
-    Dos_machine.load_com m int20;
-    root_env m
+    Dos_machine.load_com ~name:"game.com" m int20;
+    Bytes.sub_string m.Dos_state.mem 0x5000 (String.length want)
   in
-  match env () with
-  | [ comspec ] ->
-    check "an SB 2.0 adds BLASTER" (env ~sound_blaster:Dos_sb.Sb2 () = [ comspec; "BLASTER=A220 I7 D1 T3" ]);
-    check "with an MPU-401 it names 330h"
-      (env ~mpu401:true ~sound_blaster:Dos_sb.Sb2 () = [ comspec; "BLASTER=A220 I7 D1 T3 P330" ]);
-    check "an MPU-401 alone adds nothing" (env ~mpu401:true () = [ comspec ])
-  | other -> check ("card-less environment: " ^ String.concat "," other) false
+  let want = comspec ^ tail in
+  check "no card: COMSPEC alone" (env want = want);
+  let want = comspec ^ "BLASTER=A220 I7 D1 T3\000" ^ tail in
+  check "an SB 2.0 adds BLASTER" (env ~sound_blaster:Dos_sb.Sb2 want = want);
+  let want = comspec ^ "BLASTER=A220 I7 D1 T3 P330\000" ^ tail in
+  check "with an MPU-401 it names 330h" (env ~mpu401:true ~sound_blaster:Dos_sb.Sb2 want = want);
+  let want = comspec ^ tail in
+  check "an MPU-401 alone adds nothing" (env ~mpu401:true want = want)
 
 (* IRQ 7 before the guest hooks it lands in the BIOS default handler,
    which sends the EOI (SeaBIOS handle_hwpic1). A handler hooked later

@@ -58,6 +58,7 @@ val create : model -> t
     leaves the DSP running with AAh as the last answer). *)
 
 val model : t -> model
+(** The card {!create} made. *)
 
 val blaster : model -> string
 (** The card's resources as the [BLASTER] variable writes them, without

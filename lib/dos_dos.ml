@@ -410,8 +410,7 @@ let saved_vectors_len = 3 * 4
    세그먼트가 0 이면 KOEI 로더처럼 AH=49h 로 환경을 지우고 AH=4Ah 로
    줄이는 프로그램이 연쇄로 실패해 EXEC 자리가 안 생긴다(실측). 문자열은
    COMSPEC 과, 카드를 꽂았으면 BLASTER 다(아래). 이름을 모르면 꼬리를 쓰지
-   않는다. EXEC 자식은
-   [child_environment] 로 블록을 따로 받는다. *)
+   않는다. EXEC 자식은 [child_environment] 로 블록을 따로 받는다. *)
 let root_env_seg = 0x500
 let root_psp_seg = 0x1000               (* 루트 프로그램의 PSP — COM·EXE 공통 *)
 let root_env_room = 0x100                (* 0x500..0x5FF *)
@@ -442,7 +441,7 @@ let environment_bytes ~list ~name =
    하나 그대로다. *)
 let comspec_file = "COMMAND.COM"
 let boot_drive_letter = Char.chr (Char.code 'A' + default_drive)
-let mpu401_field = " P330"
+let mpu401_field = Printf.sprintf " P%X" Dos_mpu401.data_port
 let root_env_list t =
   let comspec = Printf.sprintf "COMSPEC=%c:\\%s\x00" boot_drive_letter comspec_file in
   let blaster =

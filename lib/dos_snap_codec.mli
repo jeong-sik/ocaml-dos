@@ -56,6 +56,9 @@ val put_int_array : writer -> what:string -> range -> int array -> unit
 val get : reader -> what:string -> range -> int
 val get_bool : reader -> bool
 val get_u8 : reader -> what:string -> range -> int
+(** The byte {!put_u8} wrote; outside [range] it is {!Invalid}. The range
+    must lie in 0..255, or [Invalid_argument]. *)
+
 val get_string : reader -> string
 val get_bytes : reader -> Bytes.t
 val fill_int_array : reader -> what:string -> range -> int array -> unit

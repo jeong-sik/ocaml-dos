@@ -584,7 +584,8 @@ let playback_tag = C.range 0 2
 (* The full pattern fails the build when a field is added, until the
    snapshot carries it. *)
 let write_state w
-    { model = _ (* Dos_ports writes it ahead of this record *); reset; answers; last_answer; pending; playback; timers; irq_high; time_constant;
+    { model = _ (* Dos_ports writes it ahead of this record *);
+      reset; answers; last_answer; pending; playback; timers; irq_high; time_constant;
       block_length; speaker; test_register; uart;
       dac = _; reference = _; row = _
       (* sound, not machine state: a restored DSP starts at rest, its
