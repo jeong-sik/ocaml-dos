@@ -7,6 +7,11 @@ module C = Midi_channel
 module P = Midi_parser
 
 let voices = 64
+
+(* A note looks at no more preset zone and instrument zone pairs than
+   this, so its work has a bound whatever the bank: the biggest presets
+   of real banks pair a few hundred zones. *)
+let pairs_per_note = 1 lsl 16
 let channel_count = 16
 let drum_channel = 9
 let drum_bank = 128
@@ -36,6 +41,7 @@ type t = {
 }
 
 let create ~rate bank =
+  if rate <= 0 then invalid_arg "Midi_gm.create: the rate must be positive";
   { bank; channels = Array.init channel_count (fun _ -> C.create ());
     voice = Array.init voices (fun _ -> V.create bank ~rate); notes = 0; master = Midi_tables.q30;
     sum_left = ref 0; sum_right = ref 0; left = 0; right = 0 }
@@ -45,29 +51,17 @@ let right t = t.right
 
 let sounding t = Array.fold_left (fun n v -> if V.active v then n + 1 else n) 0 t.voice
 
+let playing t =
+  Array.fold_right (fun v acc -> if V.active v then (V.channel v, V.key v) :: acc else acc) t.voice []
+
 let on_channel t ch f = Array.iter (fun v -> if V.active v && V.channel v = ch then f v) t.voice
 
 (* ---------- zones ---------- *)
 
-let full_range = G.default G.gen_key_range
+let holds (r : G.range) v = v >= r.lo && v <= r.hi
+let plays (z : G.zone) ~key ~velocity = holds z.keys key && holds z.vels velocity
 
-let find_gen gens g = List.assoc_opt g gens
-
-let range (z : G.zone) (global : G.zone option) g =
-  let r =
-    match find_gen z.gens g with
-    | Some r -> r
-    | None -> (match global with Some gz -> Option.value (find_gen gz.gens g) ~default:full_range | None -> full_range)
-  in
-  r land 0xFFFF
-
-let holds r v = v >= r land 0xFF && v <= (r lsr 8) land 0xFF
-
-let plays z global ~key ~velocity =
-  holds (range z global G.gen_key_range) key && holds (range z global G.gen_vel_range) velocity
-
-let set_gens arr (z : G.zone) ~keep =
-  List.iter (fun (g, v) -> if g < G.gen_count && keep g then arr.(g) <- v) z.gens
+let set_gens arr (z : G.zone) ~keep = List.iter (fun (g, v) -> if keep g then arr.(g) <- v) z.gens
 
 (* 9.4: instrument generators replace the defaults, global then local;
    preset generators, global then local, add to them. *)
@@ -75,7 +69,7 @@ let summed (pg : G.zone option) (pz : G.zone) (ig : G.zone option) (iz : G.zone)
   let inst = Array.init G.gen_count G.default in
   Option.iter (fun z -> set_gens inst z ~keep:(fun _ -> true)) ig;
   set_gens inst iz ~keep:(fun _ -> true);
-  let added g = G.preset_level g && g <> G.gen_key_range && g <> G.gen_vel_range && g <> G.gen_instrument in
+  let added = G.preset_level in
   let pre = Array.make G.gen_count 0 in
   Option.iter (fun z -> set_gens pre z ~keep:added) pg;
   set_gens pre pz ~keep:added;
@@ -134,24 +128,32 @@ let note_on t ch key velocity =
     t.notes <- t.notes + 1;
     let started = ref [] in
     let instruments = G.instruments t.bank and samples = G.samples t.bank in
+    (* every pair that plays the note starts a voice, up to [voices] of
+       them and [pairs_per_note] pairs looked at *)
+    let opened = ref 0 and looked = ref 0 in
+    let start (pz : G.zone) (inst : G.instrument) (iz : G.zone) =
+      let gens = summed p.p_global pz inst.global iz in
+      let mods =
+        Midi_sf2_mod.preset_list
+          (Midi_sf2_mod.instrument_list ~global:(mods_of inst.global) ~local:iz.mods)
+          ~global:(mods_of p.p_global) ~local:pz.mods
+      in
+      let v = free_voice t in
+      V.start v { sample = samples.(iz.target); gens; mods; channel = ch; key; velocity; order = t.notes }
+        t.channels.(ch);
+      incr opened;
+      if V.active v then started := v :: !started
+    in
+    let room () = !opened < voices && !looked < pairs_per_note in
     Array.iter
       (fun (pz : G.zone) ->
-        if plays pz p.p_global ~key ~velocity then begin
+        if room () && plays pz ~key ~velocity then begin
           let inst = instruments.(pz.target) in
           Array.iter
             (fun (iz : G.zone) ->
-              if plays iz inst.global ~key ~velocity then begin
-                let gens = summed p.p_global pz inst.global iz in
-                let mods =
-                  Midi_sf2_mod.preset_list
-                    (Midi_sf2_mod.instrument_list ~global:(mods_of inst.global) ~local:iz.mods)
-                    ~global:(mods_of p.p_global) ~local:pz.mods
-                in
-                let v = free_voice t in
-                V.start v
-                  { sample = samples.(iz.target); gens; mods; channel = ch; key; velocity; order = t.notes }
-                  t.channels.(ch);
-                if V.active v then started := v :: !started
+              if room () then begin
+                incr looked;
+                if plays iz ~key ~velocity then start pz inst iz
               end)
             inst.zones
         end)

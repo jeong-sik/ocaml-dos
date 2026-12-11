@@ -5,15 +5,24 @@
     {b What is read.} The RIFF form [sfbk]: the [ifil] version in [INFO]
     (major version 2), the 16-bit samples of [smpl] in [sdta] (an [sm24]
     chunk of extra low bits is ignored), and the nine [pdta] tables.
-    Records must have their sizes and terminal records, and every index
-    must stay inside the table it points into (7.2-7.10); otherwise the
-    bank is refused.
+    The bank is refused when chapter 7 calls it structurally unsound: a
+    table missing or not a whole number of records, fewer records than a
+    header table needs, a terminal record whose index is not the last
+    entry of the table it points into, indices that go backwards, or a
+    zone that names an instrument or sample past the last one.
 
-    {b Zones.} A preset's or an instrument's first zone is global when its
-    last generator is not [instrument] (41) or [sampleID] (53); any other
-    zone without one is dropped (7.3, 7.7). Generators after that last one
-    are dropped. A zone whose sample lies in ROM (type bit 15) is dropped:
-    there is no ROM here.
+    {b Zones.} A zone's generators end at its link generator, [instrument]
+    (41) in a preset and [sampleID] (53) in an instrument; generators after
+    it are ignored. A preset's or an instrument's first zone without a
+    link generator is its global zone; any other zone without one is
+    ignored (7.3, 7.7). A key range counts only as a zone's first
+    generator, a velocity range only as its first or right after the key
+    range (7.5, 7.9); elsewhere they are ignored. A local zone without a
+    range of its own takes the global zone's.
+
+    {b Samples} that cannot be played are kept in {!samples} but every
+    zone that plays one is dropped: a sample in ROM (type bit 15; there is
+    no ROM here), one that lies outside [smpl], one of rate 0.
 
     {b Modulators} are kept as read; {!Midi_sf2_mod} decides which it can
     use. *)
@@ -26,15 +35,21 @@ type modulator = {
   transform : int;
 }
 
+type range = { lo : int; hi : int }
+(** Keys or velocities [lo] to [hi], both included; none when [lo > hi]. *)
+
 type zone = {
   gens : (int * int) list;
-      (** Generator number and its amount as a signed 16-bit value, in file
-          order. A range (43, 44) is [lo lor (hi lsl 8)] with [lo], [hi]
-          0-127. *)
+      (** Generator number (0-60) and its amount as a signed 16-bit value,
+          in file order, without the ranges and the link generator. *)
   mods : modulator list;
   target : int;
       (** The instrument (in a preset zone) or sample (in an instrument
-          zone) the zone plays. *)
+          zone) the zone plays; -1 in a global zone. *)
+  keys : range;
+  vels : range;
+      (** The ranges the zone plays: its own, else its global zone's, else
+          0-127. *)
 }
 
 type instrument = { global : zone option; zones : zone array }
@@ -53,7 +68,7 @@ type sample = {
   end_ : int;           (** first point after the sample *)
   loop_start : int;     (** first point of the loop *)
   loop_end : int;       (** first point after the loop *)
-  rate : int;           (** Hz; one past 1 to 2^19 is moved to the nearest end (7.10) *)
+  rate : int;           (** Hz; one above 2^19 is moved down to it (7.10) *)
   root : int;           (** original pitch; 60 for an unpitched or illegal one *)
   correction : int;     (** cents *)
 }
@@ -68,7 +83,8 @@ val instruments : t -> instrument array
 val samples : t -> sample array
 
 val find_preset : t -> bank:int -> program:int -> preset option
-(** The first preset of that bank and program in the file (7.2). *)
+(** The first preset of that bank and program in the file that has a
+    zone; one without zones is ignored (7.2). *)
 
 val point : t -> int -> int
 (** A point of [smpl], signed 16-bit; 0 outside it. *)

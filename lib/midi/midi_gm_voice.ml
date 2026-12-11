@@ -86,15 +86,16 @@ type t = {
   mutable loop_start : int;
   mutable loop_end : int;
   mutable loop : loop;
-  mutable pos : int;                (* point index with 32 fraction bits *)
+  mutable pos : int;                (* point index with point_bits fraction bits *)
   mutable step : int;
   mutable pitch : int;              (* cents in 1/256: key, tuning, bend *)
   vol : E.Vol.t;
   menv : E.Mod.t;
   mlfo : E.Lfo.t;
   vlfo : E.Lfo.t;
-  filter : Midi_biquad.t;
+  filter : Midi_svf.t;
   mutable filtered : bool;
+  mutable last_in : int;            (* the last value read from the sample *)
   mutable amp : int;                (* Q30 *)
   mutable amp_step : int;
   mutable target : int;
@@ -108,7 +109,7 @@ let create bank ~rate =
     mods = []; sample_rate = 1; root = 0; correction = 0; first = 0; stop = 0; loop_start = 0;
     loop_end = 0; loop = No_loop; pos = 0; step = 0; pitch = 0; vol = E.Vol.create ();
     menv = E.Mod.create (); mlfo = E.Lfo.create (); vlfo = E.Lfo.create ();
-    filter = Midi_biquad.create (); filtered = false; amp = 0; amp_step = 0; target = 0;
+    filter = Midi_svf.create (); filtered = false; last_in = 0; amp = 0; amp_step = 0; target = 0;
     to_right = 0; left_in_block = 0 }
 
 let active t = t.active
@@ -124,6 +125,18 @@ let loudness t = t.target
 let unit_of t g = t.eff.(g) asr Midi_tables.frac_bits
 
 (* ---------- what the controllers decide ---------- *)
+
+let wide x q = (x * q) asr 16 (* a Q16 LFO or envelope times a 1/256 amount *)
+
+let set_filter t =
+  let menv = E.Mod.level_q16 t.menv and mlfo = E.Lfo.value_q16 t.mlfo in
+  let fc =
+    t.eff.(G.gen_filter_fc) + wide mlfo t.eff.(G.gen_mod_lfo_to_fc) + wide menv t.eff.(G.gen_mod_env_to_fc)
+  in
+  let fc = clamp (min_fc * q8) (max_fc * q8) fc in
+  let turns = E.turns_q32 ~rate:t.rate ~cents_q8:fc in
+  let limit = (1 lsl 32) / 100 * nyquist_share_num in
+  Midi_svf.set t.filter ~turns:(min turns limit) ~q_cb_q8:(clamp 0 (max_q_cb * q8) t.eff.(G.gen_filter_q))
 
 let modulate t ch =
   Array.iteri (fun g v -> t.eff.(g) <- v lsl Midi_tables.frac_bits) t.gens;
@@ -143,13 +156,16 @@ let modulate t ch =
   let pan = clamp (-max_pan) max_pan (unit_of t G.gen_pan) in
   t.to_right <- (pan + max_pan) * (1 lsl q15_bits) / pan_span;
   let fc_moves = t.eff.(G.gen_mod_lfo_to_fc) <> 0 || t.eff.(G.gen_mod_env_to_fc) <> 0 in
-  let filtered = fc_moves || unit_of t G.gen_filter_fc < max_fc || unit_of t G.gen_filter_q > 0 in
-  if filtered && not t.filtered then Midi_biquad.reset t.filter;
+  let filtered = fc_moves || t.eff.(G.gen_filter_fc) < max_fc * q8 || t.eff.(G.gen_filter_q) > 0 in
+  (* A filter that comes in mid-note starts where the sample stands, with
+     its coefficients now, not at the next block. *)
+  if filtered && not t.filtered then begin
+    set_filter t;
+    Midi_svf.prime t.filter t.last_in
+  end;
   t.filtered <- filtered
 
 (* ---------- one block ---------- *)
-
-let wide x q = (x * q) asr 16 (* a Q16 LFO or envelope times a 1/256 amount *)
 
 let control t =
   let menv = E.Mod.level_q16 t.menv in
@@ -162,16 +178,7 @@ let control t =
   in
   let cents = clamp (-max_pitch_cents * q8) (max_pitch_cents * q8) cents in
   t.step <- t.sample_rate * Midi_tables.ratio_q32 ~cents_q8:cents / (t.rate lsl (32 - point_bits));
-  if t.filtered then begin
-    let fc =
-      t.eff.(G.gen_filter_fc) + wide mlfo t.eff.(G.gen_mod_lfo_to_fc) + wide menv t.eff.(G.gen_mod_env_to_fc)
-    in
-    let fc = clamp (min_fc * q8) (max_fc * q8) fc in
-    let turns = E.turns_q32 ~rate:t.rate ~cents_q8:fc in
-    let limit = (1 lsl 32) / 100 * nyquist_share_num in
-    Midi_biquad.set t.filter ~turns:(min turns limit)
-      ~q_cb_q8:(clamp 0 (max_q_cb * q8) t.eff.(G.gen_filter_q))
-  end;
+  if t.filtered then set_filter t;
   let atten = max 0 t.eff.(G.gen_attenuation) - wide mlfo t.eff.(G.gen_mod_lfo_to_volume) in
   let gain = (E.Vol.gain_q30 t.vol * Midi_tables.gain_q30 ~cb_q8:atten) asr q30_bits in
   t.amp <- t.target;
@@ -266,6 +273,7 @@ let start (t : t) (st : start) ch =
   t.root <- (if forced G.gen_root_key >= 0 then clamp 0 127 (forced G.gen_root_key) else st.sample.root);
   t.correction <- st.sample.correction;
   t.filtered <- false;
+  t.last_in <- 0;
   t.amp <- 0;
   t.target <- 0;
   if place t st.sample then begin
@@ -324,7 +332,8 @@ let move (t : t) =
 let render (t : t) ~left ~right =
   if t.active then begin
     let x = interpolate t in
-    let y = if t.filtered then Midi_biquad.run t.filter x else x in
+    t.last_in <- x;
+    let y = if t.filtered then Midi_svf.run t.filter x else x in
     let level = (y * t.amp) asr q30_bits in
     let r = (level * t.to_right) asr q15_bits in
     right := !right + r;

@@ -2,9 +2,16 @@
     and the volume envelope (9.1), for one zone of one note.
 
     The voice works in blocks of {!block} samples. At each block's start
-    it moves its envelopes and LFOs on and sets the pitch, the filter and
-    the gain the block ends at; within the block the gain moves straight
-    from the last block's value, so a fast envelope does not click.
+    it moves its envelopes and LFOs on and sets the pitch and the filter
+    from them. The gain moves straight across the block from the volume
+    envelope's value at the last block's start to its value now, so a
+    fast envelope does not click and the sound follows the envelope one
+    block late (16 samples, 0.3 ms at 49716 Hz).
+
+    The filter ({!Midi_svf}) runs only while the zone asks for it: a
+    cutoff below 13500 cents or one that moves, or a resonance above 0.
+    When a controller turns it on mid-note it starts from the sample's
+    current value.
 
     The sample is read with four-point Catmull-Rom interpolation at 1/256
     of a point. In a loop the points past the loop end are read from the

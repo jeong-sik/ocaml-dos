@@ -2,7 +2,8 @@
    SoundFont Technical Specification 2.04. *)
 
 type modulator = { source : int; dest : int; amount : int; amount_source : int; transform : int }
-type zone = { gens : (int * int) list; mods : modulator list; target : int }
+type range = { lo : int; hi : int }
+type zone = { gens : (int * int) list; mods : modulator list; target : int; keys : range; vels : range }
 type instrument = { global : zone option; zones : zone array }
 type preset = { name : string; program : int; bank : int; p_global : zone option; p_zones : zone array }
 
@@ -18,7 +19,9 @@ type sample = {
 }
 
 type t = {
-  smpl : string;
+  file : string;
+  smpl_at : int;                (* the offset of [smpl]'s first byte in [file] *)
+  points : int;
   presets : preset array;
   instruments : instrument array;
   samples : sample array;
@@ -28,11 +31,14 @@ let presets t = t.presets
 let instruments t = t.instruments
 let samples t = t.samples
 
-let points t = String.length t.smpl / 2
-let point t i = if i < 0 || i >= points t then 0 else String.get_int16_le t.smpl (2 * i)
+let points t = t.points
+let point t i = if i < 0 || i >= t.points then 0 else String.get_int16_le t.file (t.smpl_at + (2 * i))
 
+(* 7.2: a preset with no zones is ignored *)
 let find_preset t ~bank ~program =
-  Array.find_opt (fun (p : preset) -> p.bank = bank && p.program = program) t.presets
+  Array.find_opt
+    (fun (p : preset) -> p.bank = bank && p.program = program && Array.length p.p_zones > 0)
+    t.presets
 
 (* ---------- generator numbers (8.1.2) ---------- *)
 
@@ -75,6 +81,10 @@ let gen_root_key = 58
 let gen_count = 61
 
 let full_range = 0x7F00 (* lo 0, hi 127 *)
+let byte_mask = 0xFF
+let word_mask = 0xFFFF
+let range_of amount = { lo = amount land byte_mask; hi = (amount lsr 8) land byte_mask }
+let all = range_of full_range
 let timecents_floor = -12000 (* "<1 msec": 2^-10 s *)
 let open_filter = 13500
 let semitone_per_key = 100
@@ -155,56 +165,88 @@ let read_mods s (n, at) =
 
 let read_gens s (n, at) = Array.init n (fun i -> (u16 s (at i), s16 s (at i + 2)))
 
+(* One zone's generators as 7.5 and 7.9 read them: a key range counts
+   only as the first generator, a velocity range only as the first or
+   right after the key range, and the link generator ends the list (what
+   follows it is ignored). Ranges come out of the list; an unknown
+   generator is dropped. A second generator of a kind replaces the first
+   when the voice sums them (7.5), so the list keeps file order. *)
+type read_zone = { r_gens : (int * int) list; r_keys : range option; r_vels : range option; r_target : int option }
+
+let read_zone ~link gl =
+  let rec go i keys vels acc = function
+    | [] -> { r_gens = List.rev acc; r_keys = keys; r_vels = vels; r_target = None }
+    | (op, amount) :: rest ->
+      (* a range and the link's index are unsigned; the rest signed *)
+      if op = link then { r_gens = List.rev acc; r_keys = keys; r_vels = vels; r_target = Some (amount land word_mask) }
+      else if op = gen_key_range then go (i + 1) (if i = 0 then Some (range_of amount) else keys) vels acc rest
+      else if op = gen_vel_range then
+        let first = i = 0 || (i = 1 && Option.is_some keys) in
+        go (i + 1) keys (if first then Some (range_of amount) else vels) acc rest
+      else if op >= gen_count then go (i + 1) keys vels acc rest
+      else go (i + 1) keys vels ((op, amount) :: acc) rest
+  in
+  go 0 None None [] gl
+
 (* The zones of [count] headers: header [i] owns bags [bag i] to
    [bag (i + 1)), bag [j] owns generators and modulators from its own
-   indices to the next bag's. *)
+   indices to the next bag's. The terminal header's bag is the last bag,
+   and the last bag's indices are the generator and modulator tables'
+   terminal records (7.2-7.4, 7.6-7.8). *)
 let zones_of ~what ~link ~count ~bag_of_header ~bags ~gens ~mods =
-  let nbags = Array.length bags in
-  for i = 0 to count do
-    let b = bag_of_header i in
-    if b < 0 || b >= nbags || (i > 0 && b < bag_of_header (i - 1)) then bad "%s bag index %d" what b
+  let nbags = Array.length bags and ngens = Array.length gens and nmods = Array.length mods in
+  if nbags = 0 || bag_of_header count <> nbags - 1 then
+    bad "%s: the terminal record's bag %d is not the last of %d" what (bag_of_header count) nbags;
+  for i = 1 to count do
+    if bag_of_header i < bag_of_header (i - 1) then bad "%s bags go backwards at %d" what i
   done;
-  for j = 0 to nbags - 1 do
-    let g, m = bags.(j) in
-    if g > Array.length gens || m > Array.length mods then bad "%s bag %d past its tables" what j;
-    if j > 0 then begin
-      let g0, m0 = bags.(j - 1) in
-      if g < g0 || m < m0 then bad "%s bags go backwards at %d" what j
-    end
+  let g_end, m_end = bags.(nbags - 1) in
+  if g_end <> ngens - 1 || m_end <> nmods - 1 then
+    bad "%s: the terminal bag does not point at the terminal generator and modulator" what;
+  for j = 1 to nbags - 1 do
+    let g, m = bags.(j) and g0, m0 = bags.(j - 1) in
+    if g < g0 || m < m0 then bad "%s bag indices go backwards at %d" what j
   done;
   let zone j =
     let g0, m0 = bags.(j) and g1, m1 = bags.(j + 1) in
-    let gl = Array.to_list (Array.sub gens g0 (g1 - g0)) in
-    let ml = Array.to_list (Array.sub mods m0 (m1 - m0)) in
-    (* everything up to and including the link generator; what follows it
-       is dropped *)
-    let rec upto acc = function
-      | [] -> (List.rev acc, None)
-      | ((op, amount) as g) :: rest ->
-        if op = link then (List.rev (g :: acc), Some (amount land 0xFFFF)) else upto (g :: acc) rest
-    in
-    let gens, target = upto [] gl in
-    (gens, ml, target)
+    (read_zone ~link (Array.to_list (Array.sub gens g0 (g1 - g0))), Array.to_list (Array.sub mods m0 (m1 - m0)))
   in
   Array.init count (fun i ->
       let b0 = bag_of_header i and b1 = bag_of_header (i + 1) in
       let zs = List.init (b1 - b0) (fun k -> zone (b0 + k)) in
+      (* the first zone without a link generator is global; any other
+         zone without one is ignored (7.3, 7.7) *)
       let global, locals =
         match zs with
-        | (gens, mods, None) :: rest -> (Some { gens; mods; target = -1 }, rest)
+        | ({ r_target = None; _ } as z, mods) :: rest -> (Some (z, mods), rest)
         | _ -> (None, zs)
       in
+      let or_global own from =
+        match (own, from) with
+        | Some r, _ -> r
+        | None, Some r -> r
+        | None, None -> all
+      in
+      let g_keys = Option.bind global (fun (z, _) -> z.r_keys) in
+      let g_vels = Option.bind global (fun (z, _) -> z.r_vels) in
       let locals =
         List.filter_map
-          (fun (gens, mods, target) ->
-            Option.map (fun target -> { gens = List.filter (fun (op, _) -> op <> link) gens; mods; target }) target)
+          (fun (z, mods) ->
+            Option.map
+              (fun target ->
+                { gens = z.r_gens; mods; target; keys = or_global z.r_keys g_keys; vels = or_global z.r_vels g_vels })
+              z.r_target)
           locals
+      in
+      let global =
+        Option.map
+          (fun (z, mods) -> { gens = z.r_gens; mods; target = -1; keys = or_global z.r_keys None; vels = or_global z.r_vels None })
+          global
       in
       (global, Array.of_list locals))
 
 let bag_table s (n, at) = Array.init n (fun i -> (u16 s (at i), u16 s (at i + 2)))
 
-let unpitched = 255
 let middle_c = 60
 let rom_bit = 0x8000
 
@@ -213,21 +255,27 @@ let rom_bit = 0x8000
    times a ten-octave pitch ratio, inside an OCaml int. *)
 let max_rate = 1 lsl 19
 
+(* The samples, and whether each can be played: not one in ROM (there is
+   no ROM here), not one outside [smpl], not one of rate 0 (7.10). A zone
+   that plays one that cannot is dropped, not the bank. *)
 let parse_samples s pdta ~points =
   let n, at = records pdta "shdr" 46 in
   if n < 1 then bad "shdr has no terminal record";
-  Array.init (n - 1) (fun i ->
-      let o = at i in
-      let start = u32 s (o + 20) and end_ = u32 s (o + 24) in
-      let loop_start = u32 s (o + 28) and loop_end = u32 s (o + 32) in
-      let rate = u32 s (o + 36) and root = Char.code s.[o + 40] in
-      let correction = String.get_int8 s (o + 41) and kind = u16 s (o + 44) in
-      let in_rom = kind land rom_bit <> 0 in
-      if (not in_rom) && (start > end_ || end_ > points) then bad "sample %d lies outside smpl" i;
-      { s_name = name s o 20; start; end_; loop_start; loop_end;
-        rate = (if in_rom then 0 else max 1 (min max_rate rate));
-        root = (if root > 127 || root = unpitched then middle_c else root);
-        correction })
+  let read i =
+    let o = at i in
+    let start = u32 s (o + 20) and end_ = u32 s (o + 24) in
+    let loop_start = u32 s (o + 28) and loop_end = u32 s (o + 32) in
+    let rate = u32 s (o + 36) and root = Char.code s.[o + 40] in
+    let correction = String.get_int8 s (o + 41) and kind = u16 s (o + 44) in
+    let playable = kind land rom_bit = 0 && start <= end_ && end_ <= points && rate > 0 in
+    ( { s_name = name s o 20; start; end_; loop_start; loop_end; rate = max 1 (min max_rate rate);
+        (* 128-254 are illegal and 255 is unpitched: both play as 60 *)
+        root = (if root > 127 then middle_c else root);
+        correction },
+      playable )
+  in
+  let both = Array.init (n - 1) read in
+  (Array.map fst both, Array.map snd both)
 
 let parse_exn s =
   if String.length s < 12 || String.sub s 0 4 <> "RIFF" || String.sub s 8 4 <> "sfbk" then
@@ -241,16 +289,12 @@ let parse_exn s =
    | Some c when c.len >= 4 -> bad "SoundFont version %d is not 2" (u16 s c.off)
    | Some _ | None -> bad "no ifil version");
   let sdta = match list_chunk s top "sdta" with Some l -> l | None -> bad "no sdta list" in
-  let smpl =
-    match sub_chunk sdta "smpl" with Some c -> String.sub s c.off (c.len land lnot 1) | None -> ""
-  in
+  let smpl_at, points = match sub_chunk sdta "smpl" with Some c -> (c.off, c.len / 2) | None -> (0, 0) in
   let pdta = match list_chunk s top "pdta" with Some l -> l | None -> bad "no pdta list" in
-  let samples = parse_samples s pdta ~points:(String.length smpl / 2) in
-  let usable z = z.target >= 0 in
-  let in_ram z = samples.(z.target).rate > 0 in
+  let samples, playable = parse_samples s pdta ~points in
   (* instruments *)
   let ni, inst_at = records pdta "inst" 22 in
-  if ni < 1 then bad "inst has no terminal record";
+  if ni < 2 then bad "inst needs an instrument and a terminal record";
   let inst_zones =
     zones_of ~what:"instrument" ~link:gen_sample_id ~count:(ni - 1)
       ~bag_of_header:(fun i -> u16 s (inst_at i + 20))
@@ -265,7 +309,7 @@ let parse_exn s =
         Array.iter
           (fun z -> if z.target >= Array.length samples then bad "instrument %d: no sample %d" i z.target)
           zones;
-        { global; zones = Array.of_list (List.filter (fun z -> usable z && in_ram z) (Array.to_list zones)) })
+        { global; zones = Array.of_list (List.filter (fun z -> playable.(z.target)) (Array.to_list zones)) })
       inst_zones
   in
   (* presets *)
@@ -286,7 +330,7 @@ let parse_exn s =
         { name = name s o 20; program = u16 s (o + 20); bank = u16 s (o + 22); p_global; p_zones = zones })
       pre_zones
   in
-  { smpl; presets; instruments; samples }
+  { file = s; smpl_at; points; presets; instruments; samples }
 
 let parse s =
   match parse_exn s with

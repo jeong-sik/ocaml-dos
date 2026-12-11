@@ -96,24 +96,31 @@ let defaults =
     (fun (source, dest, amount) -> make ~source ~dest ~amount ~amount_source:0 ~transform:linear_transform)
     default_specs
 
-(* One identical to a modulator in [list] replaces it; any other joins. *)
-let supersede list m =
-  if List.exists (fun x -> x.ident = m.ident) list then List.map (fun x -> if x.ident = m.ident then m else x) list
-  else list @ [ m ]
+(* [base] with [more] laid over it, in linear time: a modulator identical
+   to one already there is joined to it by [join] and keeps its place;
+   any other comes after, in order. *)
+let lay ~join base more =
+  let at = Hashtbl.create 16 and order = ref [] in
+  let put m =
+    match Hashtbl.find_opt at m.ident with
+    | Some x -> Hashtbl.replace at m.ident (join x m)
+    | None ->
+      Hashtbl.add at m.ident m;
+      order := m.ident :: !order
+  in
+  List.iter put base;
+  List.iter put more;
+  List.rev_map (fun id -> Hashtbl.find at id) !order
+
+(* the later of two identical modulators replaces the earlier *)
+let supersede base more = lay ~join:(fun _ m -> m) base more
+let add_to base more = lay ~join:(fun x m -> { x with amount = x.amount + m.amount }) base more
 
 let read l = List.filter_map of_file l
 
-let instrument_list ~global ~local =
-  List.fold_left supersede (List.fold_left supersede defaults (read global)) (read local)
+let instrument_list ~global ~local = supersede (supersede defaults (read global)) (read local)
 
-let add_to list m =
-  if List.exists (fun x -> x.ident = m.ident) list then
-    List.map (fun x -> if x.ident = m.ident then { x with amount = x.amount + m.amount } else x) list
-  else list @ [ m ]
-
-let preset_list inst ~global ~local =
-  let preset = List.fold_left supersede (read global) (read local) in
-  List.fold_left add_to inst preset
+let preset_list inst ~global ~local = add_to inst (supersede [] (supersede (read global) (read local)))
 
 (* ---------- values ---------- *)
 

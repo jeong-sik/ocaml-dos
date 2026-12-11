@@ -7,7 +7,9 @@
     program 0 (channel 10); with neither, the note is silent.
 
     {b Notes.} A note on plays one voice for every preset zone and
-    instrument zone whose key and velocity ranges hold the note (7.3, 7.7).
+    instrument zone whose key and velocity ranges hold the note (7.3, 7.7),
+    in file order, at most {!voices} of them; it looks at no more than
+    {!pairs_per_note} zone pairs, which bounds its work for any bank.
     The same key on the same channel releases the voices it had first. A
     voice with an exclusive class cuts, within 1 ms, the other voices of
     its channel with that class (8.1.2: 57). A note off releases the key's
@@ -31,7 +33,11 @@ type t
 val voices : int
 (** 64. *)
 
+val pairs_per_note : int
+(** 65536. *)
+
 val create : rate:int -> Midi_sf2.t -> t
+(** [rate] samples a second; [Invalid_argument] unless it is above 0. *)
 
 val event : t -> Midi_parser.event -> unit
 
@@ -44,3 +50,6 @@ val right : t -> int
 
 val sounding : t -> int
 (** Voices sounding now. *)
+
+val playing : t -> (int * int) list
+(** The channel and key of every voice sounding now, a pair per voice. *)
