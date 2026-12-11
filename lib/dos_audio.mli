@@ -14,7 +14,7 @@
 type t
 
 type channels =
-  | Mono    (** one sample a frame: [round ((L + R) / 2L)] over the cycles *)
+  | Mono    (** one sample a frame: the left and right sums over twice the frame's cycles *)
   | Stereo  (** two samples a frame, left then right *)
 
 val opl2_rate : int
@@ -46,8 +46,9 @@ val render : t -> until:int -> (int -> int * int * int) -> unit
     after [c].
 
     For a source whose left and right are equal, [Mono] gives the samples
-    a one-channel mixer gives: [round (2S / 2L) = round (S / L)], halves
-    away from zero (RFC 0008 design note 1). A level on one side only is
+    a one-channel mixer gives. With [S] the level summed over a frame's
+    [n] cycles, [round (2S / 2n) = round (S / n)], halves away from zero
+    (RFC 0008 design note 1). A level on one side only is
     halved in [Mono]. *)
 
 val position : t -> int
@@ -78,8 +79,8 @@ val speaker_high : int
     other sources of RFC 0006. *)
 
 val speaker : Dos_pit.t -> data:bool -> speed:int -> int -> int * int
-(** The PC speaker as a source, the same on both sides: its level and
-    its next change. Its cone follows the AND of port 61h bit 1
+(** The PC speaker's level at a cycle and its next change. The caller
+    puts the level on both sides of its {!render} source. Its cone follows the AND of port 61h bit 1
     ([data]) and the OUT of PIT channel 2 ([pit]) (DOSBox-staging
     intel8255.cpp). [speed] is the CPU cycles per PIT tick. Between two
     writes to ports 42h, 43h (channel 2) and 61h the level only changes

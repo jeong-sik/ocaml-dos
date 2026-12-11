@@ -407,7 +407,7 @@ let () =
      seek_out oc 0;
      output_bytes oc (Dos_audio.wav_header ~channels ~rate ~data_bytes:!written);
      close_out oc;
-     Printf.printf "audio %s: %d samples, clipped %d\n" !audio_out
+     Printf.printf "audio %s: %d frames, clipped %d\n" !audio_out
        (!written / Dos_audio.frame_bytes channels)
        (Option.value ~default:0 (Dos_machine.audio_clipped m)));
   let c = Dos_machine.cpu_of m in
