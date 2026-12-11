@@ -71,6 +71,14 @@ let dac_entries = 256
    Timer::SetMask). 그래서 마스크된 채 선 플래그는 없다. *)
 type opl_flag = Opl_clear | Opl_raised | Opl_masked
 
+(* RFC 0006 의 소리. 소리를 켠 기계만 가진다. 합성기의 위상·엔벨로프·LFO 도
+   여기 있다 — 기계 상태가 아니라서 스냅숏에 들지 않는다(결정할 것 4). *)
+type audio = {
+  mix : Dos_audio.t;
+  fm : Dos_opl_synth.t;    (** [opl] 을 읽는 OPL2 합성기 *)
+  mutable fm_next : int;   (** OPL2 의 다음 표본이 시작하는 사이클 *)
+}
+
 type t = {
   mem : Bytes.t;
   video : Dos_video.t;          (** 비디오 어댑터의 포트는 여기로 넘긴다 *)
@@ -95,7 +103,7 @@ type t = {
   mutable port_b : int;                 (** 0x61 래치 *)
   mutable mode_control : int;           (** 0x3D8 *)
   cmos : Dos_cmos.t;  (** 포트 70h·71h *)
-  (* OPL2 — 타이머 둘과 상태 포트만 있다. 소리는 없다. *)
+  (* OPL2 — 타이머 둘, 상태 포트, 음색 레지스터 *)
   mutable opl_reg : int;                (** 0x388 로 고른 레지스터 *)
   mutable opl_t1_count : int;           (** 레지스터 02h *)
   mutable opl_t2_count : int;           (** 레지스터 03h *)
@@ -105,9 +113,7 @@ type t = {
   mutable opl_t2_exp : opl_flag;
   opl : Dos_opl.t;                      (** 음색 레지스터. 02h-04h 는 위의 타이머 몫이다 *)
   mutable mpu : Dos_mpu401.t option;    (** 330h 의 MPU-401. 스냅숏이 꽂고 뺀다 *)
-  mutable audio : Dos_audio.t option;
-  (** RFC 0006 의 소리 표본. 켠 기계만 있다. 기계 상태가 아니라서 스냅숏에
-      들지 않는다. *)
+  mutable audio : audio option;
 }
 
 (* 기본 VGA 256색: 0-15 CGA, 16-31 회색 램프, 32-247 6x6x6 RGB 큐브,
@@ -464,27 +470,50 @@ let render_audio t ~until =
     in
     (* the DSP's DAC holds between the changes it tells of (on_output) *)
     let sb = match t.sb with None -> 0 | Some sb -> Dos_audio.sb_level (Dos_sb.output sb) in
-    Dos_audio.render a ~until (fun c ->
+    let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
+    Dos_audio.render a.mix ~until (fun c ->
+        (* the OPL2 makes a sample at each of its ticks and holds it until
+           the next; a tick's sample sees every register written by then *)
+        while a.fm_next <= c do
+          Dos_opl_synth.sample a.fm;
+          a.fm_next <- a.fm_next + fm_cycles
+        done;
         let level, next = speaker c in
-        (level + sb, next))
+        (level + sb + Dos_audio.fm_level (Dos_opl_synth.output a.fm), min next a.fm_next))
 
 let catch_up_audio t = render_audio t ~until:t.now
 
-let start_audio t ~rate =
-  t.audio <- Some (Dos_audio.create ~cpu_hz:(cpu_hz t) ~rate ~start:t.now);
+(* 389h 로 음색 레지스터를 바꾼 뒤 합성기에 알린다. 쓰기 앞에서 그 사이클까지
+   합성해 두는 일([catch_up_audio])은 부르는 쪽이 먼저 한다. *)
+let opl_written t reg =
+  match t.audio with
+  | None -> ()
+  | Some a -> Dos_opl_synth.written a.fm reg
+
+(* The OPL2's ticks lie on a grid from cycle 0, so where sound starts does
+   not move them. [cycle] is the host's: [now] is machine state and stays
+   as the last step left it. *)
+let start_audio t ~rate ~cycle =
+  let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
+  t.audio <-
+    Some
+      { mix = Dos_audio.create ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
+        fm = Dos_opl_synth.create t.opl;
+        fm_next = cycle / fm_cycles * fm_cycles };
   Option.iter (fun sb -> Dos_sb.on_output sb (fun at -> render_audio t ~until:at)) t.sb
 
 (* A DSP event due by now runs at the start of the next step, with its
    own cycle: the samples stop short of it until then. *)
-let take_audio t =
+let take_audio t ~cycle =
   match t.audio with
   | None -> None
   | Some a ->
-    let until = match t.sb with None -> t.now | Some sb -> min t.now (Dos_sb.due_at sb) in
+    let until = match t.sb with None -> cycle | Some sb -> min cycle (Dos_sb.due_at sb) in
     render_audio t ~until;
-    Some (Dos_audio.take a)
+    Some (Dos_audio.take a.mix)
 
-let audio_clipped t = Option.map Dos_audio.clipped t.audio
+(* the mixer's clips and the OPL2's own, at its 16-bit accumulator *)
+let audio_clipped t = Option.map (fun a -> Dos_audio.clipped a.mix + Dos_opl_synth.clipped a.fm) t.audio
 
 (* 채널 0 에 사건(제어 워드, 카운트 쓰기)이 있으면 다음 상승을 다시 잡는다. *)
 let pit0_changed t = t.irq0_at <- rise_cycle ~speed:t.speed t.pit0 ~tick:(pit_tick t)
@@ -705,7 +734,11 @@ let port_out t p v =
   | 0x3D8 -> t.mode_control <- v
   | 0x3D9 -> Dos_video.set_cga_color_select t.video v
   | 0x388 -> t.opl_reg <- v              (* 레지스터 선택 *)
-  | 0x389 -> opl_write t v
+  | 0x389 ->
+    (* 레지스터를 바꾸기 전에 그 사이클까지의 소리를 만든다(RFC 0006) *)
+    catch_up_audio t;
+    opl_write t v;
+    opl_written t t.opl_reg
   | _ -> ()
   end
 

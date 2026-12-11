@@ -558,15 +558,11 @@ let on_unserved t f = t.on_unserved <- f
 let on_int t f = t.on_int <- f
 let speaker_on t = Dos_ports.speaker_on t.ports
 
-(* 포트 쪽 시각은 스텝 처음에 맞춘다. 스텝 밖에서 부르면 지금 사이클로
-   먼저 맞춘다 — 다음 스텝이 하는 일과 같다. *)
-let start_audio t ~rate =
-  Dos_ports.set_now t.ports (Cpu86.cycles t.cpu);
-  Dos_ports.start_audio t.ports ~rate
-
-let take_audio t =
-  Dos_ports.set_now t.ports (Cpu86.cycles t.cpu);
-  Dos_ports.take_audio t.ports
+(* 소리는 지금 CPU 사이클까지 만든다. 포트 쪽 시각([Dos_ports.set_now])은
+   스텝만 맞춘다 — 그 값은 스냅숏에 들어가므로, 소리를 켜고 표본을 가져가도
+   스냅숏이 같다. *)
+let start_audio t ~rate = Dos_ports.start_audio t.ports ~rate ~cycle:(Cpu86.cycles t.cpu)
+let take_audio t = Dos_ports.take_audio t.ports ~cycle:(Cpu86.cycles t.cpu)
 
 let audio_clipped t = Dos_ports.audio_clipped t.ports
 let video_mode t = Dos_video.mode t.video

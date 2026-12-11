@@ -15,6 +15,11 @@ val opl2_rate : int
 (** 49716 Hz: the YM3812 at 3.579545 MHz (14.31818 MHz / 4) makes one
     sample every 72 clocks (ModdingWiki, "OPL chip"). *)
 
+val opl2_pit_ticks : int
+(** 24: the PIT counts at 14.31818 MHz / 12, a third of the OPL2's clock,
+    so the chip's 72 clocks a sample are 24 PIT ticks: [24 * speed] CPU
+    cycles at any CPU speed. *)
+
 val create : cpu_hz:int -> rate:int -> start:int -> t
 (** Samples from cycle [start] on: a machine whose sound is turned on, or
     restored from a snapshot, at that cycle. Raises [Invalid_argument]
@@ -68,3 +73,13 @@ val sb_level : int -> int
 (** The level of a DAC output of -128..127 ({!Dos_sb.output}). Between two
     changes the DAC holds, so the source is constant: the DSP tells the
     caller before each change ({!Dos_sb.on_output}). *)
+
+val fm_shift : int
+(** The OPL2's output ({!Dos_opl_synth.output}) is halved to become a
+    level. The chip's 16-bit range then takes half of the mixer's, as the
+    DAC's full swing does, and the speaker still fits beside them. A
+    channel at full volume swings about +-4084 before the halving. *)
+
+val fm_level : int -> int
+(** The level of an OPL2 sample. Between two of its samples (72 of its
+    clocks) the chip holds, so the source is constant over them. *)

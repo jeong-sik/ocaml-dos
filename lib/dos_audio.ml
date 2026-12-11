@@ -1,6 +1,7 @@
 (* Box averages of a piecewise constant level. See dos_audio.mli. *)
 
 let opl2_rate = 49716
+let opl2_pit_ticks = 24
 
 let sample_max = 32767
 let sample_min = -32768
@@ -111,3 +112,7 @@ let wav_header ~rate ~data_bytes =
 let sb_step = 128
 
 let sb_level dac = dac * sb_step
+
+let fm_shift = 1
+
+let fm_level out = out asr fm_shift
