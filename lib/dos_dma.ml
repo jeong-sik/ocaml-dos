@@ -3,6 +3,10 @@
 
 type controller = First | Second
 
+(* The unit a controller moves; only the interface tells them apart. *)
+type byte
+type word
+
 type channel = Channel0 | Channel1 | Channel2 | Channel3
 
 let numbered = [| Channel0; Channel1; Channel2; Channel3 |]
@@ -21,8 +25,8 @@ type state = {
   mutable base_address : int;  (* the value last written; auto-init reloads it *)
   mutable address : int;       (* the current address, 16 bits *)
   mutable base_count : int;
-  mutable count : int;         (* the current count: bytes left, minus one *)
-  mutable page : int;          (* address bits 16-23 *)
+  mutable count : int;         (* the current count: units left, minus one *)
+  mutable page : int;          (* address bits 16-23; on the second controller bits 1-7 are 17-23 *)
   mutable masked : bool;
   mutable terminal : bool;     (* TC reached since the last status read *)
   mutable auto_init : bool;
@@ -30,7 +34,7 @@ type state = {
   mutable transfer : transfer;
 }
 
-type t = {
+type 'unit t = {
   controller : controller;
   channels : state array;
   mutable high_next : bool;  (* the byte pointer flip-flop: the next access is the high byte *)
@@ -40,16 +44,19 @@ let fresh () =
   { base_address = 0; address = 0; base_count = 0; count = 0; page = 0; masked = true;
     terminal = false; auto_init = false; decrement = false; transfer = Verify }
 
-let create ?(controller = First) () =
+let make controller =
   { controller; channels = Array.init (Array.length numbered) (fun _ -> fresh ()); high_next = false }
+
+let create () : byte t = make First
+let create_second () : word t = make Second
 
 let chan t ch = t.channels.(index ch)
 
 (* The 16 registers by number: 0-7 are the channels' addresses (even) and
    counts (odd); 8-15 are the controller's own registers. The first
    controller has them at ports 00h-0Fh, the second at the even ports
-   C0h-DEh (the AT wires its A1-A4 to the chip; DOSBox-staging's dma.cpp
-   answers the even ports only). *)
+   C0h-DEh: the AT wires its A1-A4 to the chip. The model answers the even
+   ports only, as DOSBox-staging's dma.cpp does. *)
 type register =
   | Address of channel
   | Count of channel
@@ -192,7 +199,8 @@ type pull =
 
 (* Address and count are 16 bits. The address moves inside its page: the
    page register does not carry. *)
-let word_mask = 0xFFFF
+let address_mask = 0xFFFF
+let page_shift = 16
 
 (* The second controller moves words. Its address counts words: the
    address lines A1-A16 are the 16-bit address and A17-A23 the page
@@ -200,14 +208,15 @@ let word_mask = 0xFFFF
    moves inside a 128KB page (DOSBox-staging DmaChannel::SetPage). A word
    is little-endian, low byte at the even address. *)
 let word_page_mask = 0xFE
+let word_shift = 1
 let byte_bits = 8
 
 let read_unit t ~mem c =
   let size = Bytes.length mem in
   match t.controller with
-  | First -> Bytes.get_uint8 mem (((c.page lsl 16) lor c.address) mod size)
+  | First -> Bytes.get_uint8 mem (((c.page lsl page_shift) lor c.address) mod size)
   | Second ->
-    let at = (((c.page land word_page_mask) lsl 16) lor (c.address lsl 1)) mod size in
+    let at = (((c.page land word_page_mask) lsl page_shift) lor (c.address lsl word_shift)) mod size in
     Bytes.get_uint8 mem at lor (Bytes.get_uint8 mem ((at + 1) mod size) lsl byte_bits)
 
 let pull t ~mem ch =
@@ -219,9 +228,9 @@ let pull t ~mem ch =
       | Memory_to_device -> Some (read_unit t ~mem c)
       | Verify | Device_to_memory | Illegal -> None
     in
-    c.address <- (if c.decrement then c.address - 1 else c.address + 1) land word_mask;
+    c.address <- (if c.decrement then c.address - 1 else c.address + 1) land address_mask;
     let terminal = c.count = 0 in
-    c.count <- (c.count - 1) land word_mask;
+    c.count <- (c.count - 1) land address_mask;
     if terminal then begin
       c.terminal <- true;
       if c.auto_init then begin

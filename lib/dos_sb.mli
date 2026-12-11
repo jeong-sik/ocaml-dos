@@ -106,7 +106,7 @@ val irq_line : t -> bool
     has not been taken yet drops it when the line falls (DOSBox
     [PIC_DeActivateIRQ]). *)
 
-val advance : t -> hz:int -> now:int -> dma:Dos_dma.t -> mem:Bytes.t -> bool
+val advance : t -> hz:int -> now:int -> dma:Dos_dma.byte Dos_dma.t -> mem:Bytes.t -> bool
 (** Runs every event due by [now]: the end of a reset, timer IRQs, and the
     bytes of the playing block, taken from DMA channel 1. [true] when the
     DSP raises its IRQ: the machine asks the PIC. *)

@@ -45,7 +45,7 @@ let read_auto = 0x58
 let read_down = 0x68
 
 let mem_size = 0x100000
-let second () = Dos_dma.create ~controller:Dos_dma.Second ()
+let second () = Dos_dma.create_second ()
 
 let out d p v = check (Printf.sprintf "port %Xh answers a write" p) (Dos_dma.port_out d p v)
 
@@ -117,17 +117,18 @@ let test_pages () =
   check_int "TC on all four" (inp d status) 0x0F;
   check_int "reading the status cleared it" (inp d status) 0
 
-(* Page 3: bit 0 is not used, so the page starts at 20000h. Address FFFFh
-   is the word at 3FFFEh; the next wraps to 20000h. Using page bit 0
-   would read 4FFFEh; a carry out of the address would read 40000h. *)
+(* Page 5: bit 0 is not used, so the page starts at 40000h. Address FFFFh
+   is the word at 5FFFEh; the next wraps to 40000h. Page bit 0 used as an
+   address bit would start the page at 50000h; a carry out of the 16-bit
+   address would reach 60000h. Page bit 1 is clear, so the carry shows. *)
 let test_words () =
   let d = second () and mem = Bytes.make mem_size '\000' in
-  set_word mem 0x3FFFE 0x1234;
-  set_word mem 0x20000 0x5678;
-  set_word mem 0x4FFFE 0xDEAD;
-  set_word mem 0x40000 0xBEEF;
-  setup d ~ch:1 ~page:0x03 ~addr:0xFFFF ~words:2 ~mode:read_once;
-  check_int "the page register keeps bit 0" (inp d 0x8B) 0x03;
+  set_word mem 0x5FFFE 0x1234;
+  set_word mem 0x40000 0x5678;
+  set_word mem 0x50000 0xDEAD;
+  set_word mem 0x60000 0xBEEF;
+  setup d ~ch:1 ~page:0x05 ~addr:0xFFFF ~words:2 ~mode:read_once;
+  check_int "the page register keeps bit 0" (inp d 0x8B) 0x05;
   expect "a word, low byte first" (Dos_dma.pull d ~mem Dos_dma.Channel1) 0x1234 ~terminal:false;
   check_int "the count counts words" (read16 d (count 1)) 0;
   check_int "the address counts words" (read16 d (address 1)) 0x0000;

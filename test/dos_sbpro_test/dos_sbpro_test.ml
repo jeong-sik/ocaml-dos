@@ -26,7 +26,7 @@ let us n = n * hz / 1_000_000
 
 (* ---------- the DSP and the mixer on their own ---------- *)
 
-type rig = { sb : Dos_sb.t; dma : Dos_dma.t; mem : Bytes.t; mutable now : int }
+type rig = { sb : Dos_sb.t; dma : Dos_dma.byte Dos_dma.t; mem : Bytes.t; mutable now : int }
 
 let rig ?(model = Dos_sb.Sb_pro2) () =
   { sb = Dos_sb.create model; dma = Dos_dma.create (); mem = Bytes.make 0x100000 '\000'; now = 1_000 }

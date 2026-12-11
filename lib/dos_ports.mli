@@ -97,7 +97,7 @@ val rtc_irq_due : t -> bool
 val pic : t -> Dos_pic.t
 (** 포트 0x20·0x21 의 인터럽트 컨트롤러. 기계가 IRQ 를 올리고 고른다. *)
 
-val dma : t -> Dos_dma.t
+val dma : t -> Dos_dma.byte Dos_dma.t
 (** 포트 00h-0Fh 와 81h·82h·83h·87h 의 DMA 컨트롤러. 장치가 바이트를 당겨 간다. *)
 
 val sound_blaster : t -> Dos_sb.t option

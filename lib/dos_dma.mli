@@ -29,26 +29,33 @@
     time), and channel 4's cascade of the first controller. A read of a
     write-only register (09h-0Ch, 0Eh, 0Fh; D2h-D8h, DCh, DEh on the second)
     returns FFh, as in DOSBox; 86Box returns the last value written there.
-    The odd ports C1h-DFh are not the second controller's, as in DOSBox. *)
+    The model answers only the even ports C0h-DEh, as DOSBox does. The AT
+    does not decode A0 there, so on the AT the odd ports C1h-DFh likely
+    answer as the even port below them (확인 필요). *)
 
-type t
+(** The unit a controller moves: the first moves bytes, the second
+    words. A device that takes one cannot be handed the other. *)
+type byte
+type word
 
-(** Which of the two controllers. *)
-type controller = First | Second
+type 'unit t
 
-val create : ?controller:controller -> unit -> t
-(** Power-on: every channel masked, every register zero, flip-flop low.
-    [controller] defaults to [First]. *)
+val create : unit -> byte t
+(** The first controller at power-on: every channel masked, every
+    register zero, flip-flop low. *)
+
+val create_second : unit -> word t
+(** The second controller at power-on, the same way. *)
 
 (** A channel of this controller. On the second, [Channel0] is DMA 4,
     [Channel1] DMA 5, [Channel2] DMA 6 and [Channel3] DMA 7. *)
 type channel = Channel0 | Channel1 | Channel2 | Channel3
 
-val port_in : t -> int -> int option
+val port_in : _ t -> int -> int option
 (** A read of port [p]: [Some] for this controller's 16 ports and four
     page registers, [None] for a port it does not answer. *)
 
-val port_out : t -> int -> int -> bool
+val port_out : _ t -> int -> int -> bool
 (** A write of a byte to port [p]; [false] for a port this controller does
     not answer. *)
 
@@ -67,14 +74,14 @@ type pull =
           the address and count moved but memory was not read. The model
           never writes memory for a device that has nothing to give. *)
 
-val pull : t -> mem:Bytes.t -> channel -> pull
+val pull : _ t -> mem:Bytes.t -> channel -> pull
 (** One cycle on the channel. The physical address, as above, is taken
     modulo the size of [mem]; so is the second byte of a word. *)
 
 (** {1 Snapshot} *)
 
-val write_state : Dos_snap_codec.writer -> t -> unit
+val write_state : Dos_snap_codec.writer -> _ t -> unit
 (** The channels and the flip-flop. The controller's kind is not
     written: the reader creates the controller it expects. *)
 
-val read_state : Dos_snap_codec.reader -> t -> unit
+val read_state : Dos_snap_codec.reader -> _ t -> unit
