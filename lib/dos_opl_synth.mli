@@ -1,0 +1,59 @@
+(** The YM3812 (OPL2) making sound from its voice registers (RFC 0006
+    stage 5): 18 operators in 9 channels, FM and additive connection,
+    feedback, the four waveforms, the envelope with its rate table, key
+    scaling of rate and level, tremolo and vibrato, and the rhythm mode's
+    five drums. CSM speech mode is not made.
+
+    Everything is integers in the chip's own units (see {!Dos_opl_tables}):
+    a phase of 2^19 a turn whose top 10 bits pick a point of the
+    waveform, attenuations added as logarithms and turned into a level
+    once, through the exponent table.
+
+    This state is the sound's observer, not the machine's: a synthesizer
+    starts when sound is turned on, and a snapshot does not carry it
+    (RFC 0006 decision 4). A new one reads the register file as it is,
+    with every envelope silent; a note that was sounding stays silent until
+    its next key-on.
+
+    Sources: the YM3812 Application Manual's tables (Table 3-1 multiples,
+    3-2 rate key scaling, 3-4/3-5 level key scaling, 3-6 envelope times,
+    3-8 feedback, 3-9 rhythm slots, 3-10 waveforms); Jeffrey S. Lee,
+    "Programming the AdLib/Sound Blaster FM Music Chips" (register
+    layout); the log-sin and exponent tables and the rhythm phase bits as
+    the die analyses (Gambrell and Niemitalo, "OPLx decapsulated"; the
+    YM2413 rhythm study at github.com/andete/ym2413) describe them. *)
+
+type t
+
+val create : Dos_opl.t -> t
+(** A synthesizer playing the register file [regs]. Every envelope is at
+    its quietest and in release; a channel whose key-on bit is already set
+    counts as held, so it sounds only after a key-off and a new key-on. *)
+
+val written : t -> int -> unit
+(** [written t reg]: register [reg] of the file changed. Call it after
+    {!Dos_opl.write}, at the sample the write belongs to. A key-on bit
+    that rises starts the attack and puts the operator's phase at 0; one
+    that falls starts the release. *)
+
+val sample : t -> unit
+(** Makes the next sample (one every 72 clocks of the chip, 49716 a
+    second) and moves every phase, envelope and LFO on by one sample. *)
+
+val output : t -> int
+(** The last sample: the sum of the channels as the chip sends it to its
+    DAC, a 16-bit value in the DAC's floating-point steps (a 10-bit
+    mantissa with its sign and a 3-bit exponent, manual 3-4). One channel
+    at full volume swings about +-4084. 0 before the first {!sample}. *)
+
+val clipped : t -> int
+(** How many samples went past the 16-bit range and were held at its
+    edge. *)
+
+type operator = Modulator | Carrier
+(** The two operators of a channel: the first, at the channel's register
+    offset (00h-02h, 08h-0Ah, 10h-12h), and the second, three further. *)
+
+val envelope : t -> channel:int -> operator -> int
+(** The envelope of the operator, in steps of 0.1875 dB: 0 is full volume,
+    511 silent. Without total level, key scaling or tremolo. *)
