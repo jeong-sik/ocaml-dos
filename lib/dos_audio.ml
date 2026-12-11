@@ -78,7 +78,7 @@ let speaker pit ~data ~speed c =
   let tick = c / speed in
   if not data then (0, max_int)
   else
-    let level = if Dos_pit.out pit ~tick then speaker_high else 0 in
+    let level = if Dos_pit.peek_out pit ~tick then speaker_high else 0 in
     match Dos_pit.next_change pit ~tick with
     | Some k -> (level, k * speed)
     | None -> (level, max_int)

@@ -61,8 +61,10 @@ val speaker : Dos_pit.t -> data:bool -> speed:int -> int -> int * int
     ([data]) and the OUT of PIT channel 2 ([pit]) (DOSBox-staging
     intel8255.cpp). [speed] is the CPU cycles per PIT tick. Between two
     writes to ports 42h, 43h (channel 2) and 61h the level only changes
-    where OUT does, so the source walks {!Dos_pit.next_change}. The PIT
-    must not have been called past the cycles asked for. *)
+    where OUT does, so the source walks {!Dos_pit.peek_out} and
+    {!Dos_pit.next_change}. Neither changes the counter, so sound leaves
+    the machine's snapshot as it was. The PIT must not have been called
+    past the cycles asked for. *)
 
 val sb_step : int
 (** The level of one step of the Sound Blaster's 8-bit DAC. A full swing

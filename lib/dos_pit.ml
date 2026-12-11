@@ -127,18 +127,21 @@ let square seg k =
   else if p < high then (true, p, high)
   else (false, p - high, low)
 
-(* 미뤄 둔 새 카운트가 실릴 때가 지났으면 구간을 바꾼다. 바뀐 구간은
-   그 펄스부터 센다. *)
-let settle t ~tick =
+(* 미뤄 둔 새 카운트가 실릴 때가 지났으면 바뀐 구간을, 아니면 지금 구간을
+   돌려준다. 바뀐 구간은 그 펄스부터 센다. *)
+let settled t ~tick =
   match t.run with
   | Counting { seg = { since = Some s; _ } as seg; reload = Some r }
     when pulses seg tick >= r.at ->
     let since = Some (s + (r.at - seg.base)) in
-    t.run <-
-      Counting
-        { seg = { n = r.next_n; low_first = r.next_low_first; base = 0; since };
-          reload = None }
-  | Counting _ | Stopped _ -> ()
+    Counting
+      { seg = { n = r.next_n; low_first = r.next_low_first; base = 0; since }; reload = None }
+  | (Counting _ | Stopped _) as run -> run
+
+(* 기계가 카운터를 읽고 쓸 때는 바뀐 구간을 남긴다. 관찰자(소리)는
+   [settled] 만 읽고 남기지 않는다 — 스냅숏이 쓰는 [run] 이 소리를 켰는지에
+   따라 달라지면 안 된다. *)
+let settle t ~tick = t.run <- settled t ~tick
 
 let current_count t ~tick =
   settle t ~tick;
@@ -157,9 +160,8 @@ let current_count t ~tick =
     in
     register t.encoding v
 
-let out t ~tick =
-  settle t ~tick;
-  match t.run, t.mode with
+let out_of t run ~tick =
+  match run, t.mode with
   | Stopped _, Interrupt_on_terminal_count -> false
   | Stopped _,
     (Hardware_one_shot | Rate_generator | Square_wave | Software_strobe
@@ -181,6 +183,12 @@ let out t ~tick =
        let high, _, _ = square seg k in
        seg.since = None || high
      | Software_strobe | Hardware_strobe -> k <> seg.n)
+
+let out t ~tick =
+  settle t ~tick;
+  out_of t t.run ~tick
+
+let peek_out t ~tick = out_of t (settled t ~tick) ~tick
 
 (* 세기 시작한 뒤 지나간 펄스 [k] 에서의 OUT. GATE 가 높고 첫 펄스가
    지난 때의 [out] 과 같은 식이다. 미뤄 둔 새 카운트가 실리는 경계를 볼 때
@@ -257,9 +265,9 @@ let change_in t seg k =
     (* 펄스 n 하나만 낮다 *)
     if k < n then Some n else if k = n then Some (n + 1) else None
 
+(* 관찰자의 질의라서 카운터를 바꾸지 않는다 *)
 let next_change t ~tick =
-  settle t ~tick;
-  match t.run with
+  match settled t ~tick with
   | Stopped _ | Counting { seg = { since = None; _ }; _ } -> None
   | Counting { seg = { since = Some s; _ } as seg; reload } ->
     let tick_of seg_since seg_base k' = seg_since + (k' - seg_base) in

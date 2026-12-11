@@ -40,6 +40,11 @@ val gate_edge : t -> tick:int -> high:bool -> unit
 val out : t -> tick:int -> bool
 (** OUT 핀. *)
 
+val peek_out : t -> tick:int -> bool
+(** {!out} 과 같은 값이다. 다만 카운터의 상태를 바꾸지 않는다. 기계가 아닌
+    관찰자(소리 표본)가 쓴다 — {!out} 은 미뤄 둔 새 카운트를 실린 구간으로
+    옮겨 두고, 그 구간은 스냅숏에 들어간다. *)
+
 val next_rise : t -> tick:int -> int option
 (** [tick] 뒤로 OUT 이 낮음에서 높음으로 바뀌는 첫 틱. 다음 사건(제어 워드,
     카운트 쓰기, GATE 변화)이 없다고 볼 때의 값이다. 그런 상승이 없으면
@@ -50,8 +55,9 @@ val next_change : t -> tick:int -> int option
 (** [tick] 뒤로 {!out} 이 [tick] 의 값과 달라지는 첫 틱. 오름과 내림을 모두
     본다. {!next_rise} 처럼 다음 사건이 없다고 볼 때의 값이고, OUT 이 더는
     바뀌지 않으면 [None] 이다. 소리 표본을 만드는 쪽이 두 사건 사이의 OUT
-    파형을 이것으로 걷는다. [tick] 은 이 카운터를 마지막으로 부른 틱보다
-    앞서면 안 된다 — 지난 구간은 남아 있지 않다. *)
+    파형을 이것과 {!peek_out} 으로 걷는다. 카운터의 상태는 바꾸지 않는다.
+    [tick] 은 기계가 이 카운터를 마지막으로 부른 틱보다 앞서면 안 된다 — 지난
+    구간은 남아 있지 않다. *)
 
 (** {1 Snapshot} *)
 

@@ -165,11 +165,49 @@ let test_snapshot () =
     let keyed = samples (Option.value ~default:Bytes.empty (Dos_machine.take_audio r)) in
     check "key-on after restore sounds" (Array.exists (fun v -> abs v > 1500) keyed)
 
+(* The speaker and the OPL2 at once: channel 2 square wave on the speaker,
+   a new count written while it counts (it loads at the end of the half
+   period), a wait past that point, a write to 389h, a wait. Rendering
+   sound reads channel 2 at cycles the machine has not read it at; the
+   counter must come out of that as it went in. *)
+let speaker_and_opl =
+  "\xb0\xb6\xe6\x43"                       (* mov al,0B6h; out 43h,al *)
+  ^ "\xb8" ^ w16 1193 ^ "\xe6\x42\x88\xe0\xe6\x42" (* count 1193 *)
+  ^ "\xe4\x61\x0c\x03\xe6\x61"             (* in al,61h; or al,3; out 61h,al *)
+  ^ "\xb9\x40\x00\xe2\xfe"                 (* mov cx,64; loop $ *)
+  ^ "\xb8" ^ w16 4000 ^ "\xe6\x42\x88\xe0\xe6\x42" (* count 4000 while counting *)
+  ^ "\xb9\x00\x02\xe2\xfe"                 (* mov cx,200h; loop $: past the reload *)
+  ^ "\xba" ^ w16 0x388 ^ opl 0x20 0x01         (* one 389h write *)
+  ^ wait ^ "\xcd\x20"
+
+let test_speaker_snapshot () =
+  let run ~audio ~take steps =
+    let m = Dos_machine.create () in
+    Dos_machine.load_com m speaker_and_opl;
+    if audio then Dos_machine.start_audio m ~rate;
+    for _ = 1 to steps do ignore (Dos_machine.step m) done;
+    if take then ignore (Dos_machine.take_audio m);
+    m
+  in
+  List.iter
+    (fun steps ->
+      let off = save (run ~audio:false ~take:false steps) in
+      List.iter
+        (fun take ->
+          let on = save (run ~audio:true ~take steps) in
+          check
+            (Printf.sprintf "speaker and OPL2, %d steps%s: the same snapshot with sound on and off" steps
+               (if take then ", samples taken" else ""))
+            (String.equal on off))
+        [ false; true ])
+    [ 300; 700; 1500 ]
+
 let () =
   test_tone ();
   test_split ();
   test_write_cycle ();
   test_snapshot ();
+  test_speaker_snapshot ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;
     exit 1
