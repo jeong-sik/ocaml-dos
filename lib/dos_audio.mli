@@ -12,8 +12,17 @@
 type t
 
 val opl2_rate : int
-(** 49716 Hz: the YM3812 at 3.579545 MHz (14.31818 MHz / 4) makes one
-    sample every 72 clocks (ModdingWiki, "OPL chip"). *)
+(** 49716 Hz, the rate the machine's sound is taken at. The YM3812 at
+    3.579545 MHz (14.31818 MHz / 4) makes one sample every 72 clocks,
+    49715.92 a second (ModdingWiki, "OPL chip"), so its samples are a
+    little longer than these: each of these blends two neighbouring chip
+    samples by the cycles it shares with them, a weight that turns once
+    every 12 s. *)
+
+val opl2_pit_ticks : int
+(** 24: the PIT counts at 14.31818 MHz / 12, a third of the OPL2's clock,
+    so the chip's 72 clocks a sample are 24 PIT ticks: [24 * speed] CPU
+    cycles at any CPU speed. *)
 
 val create : cpu_hz:int -> rate:int -> start:int -> t
 (** Samples from cycle [start] on: a machine whose sound is turned on, or
@@ -56,8 +65,10 @@ val speaker : Dos_pit.t -> data:bool -> speed:int -> int -> int * int
     ([data]) and the OUT of PIT channel 2 ([pit]) (DOSBox-staging
     intel8255.cpp). [speed] is the CPU cycles per PIT tick. Between two
     writes to ports 42h, 43h (channel 2) and 61h the level only changes
-    where OUT does, so the source walks {!Dos_pit.next_change}. The PIT
-    must not have been called past the cycles asked for. *)
+    where OUT does, so the source walks {!Dos_pit.peek_out} and
+    {!Dos_pit.next_change}. Neither changes the counter, so sound leaves
+    the machine's snapshot as it was. The PIT must not have been called
+    past the cycles asked for. *)
 
 val sb_step : int
 (** The level of one step of the Sound Blaster's 8-bit DAC. A full swing
@@ -68,3 +79,13 @@ val sb_level : int -> int
 (** The level of a DAC output of -128..127 ({!Dos_sb.output}). Between two
     changes the DAC holds, so the source is constant: the DSP tells the
     caller before each change ({!Dos_sb.on_output}). *)
+
+val fm_shift : int
+(** The OPL2's output ({!Dos_opl_synth.output}) is halved to become a
+    level. The chip's 16-bit range then takes half of the mixer's, as the
+    DAC's full swing does, and the speaker still fits beside them. A
+    channel at full volume swings about +-4084 before the halving. *)
+
+val fm_level : int -> int
+(** The level of an OPL2 sample. Between two of its samples (72 of its
+    clocks) the chip holds, so the source is constant over them. *)
