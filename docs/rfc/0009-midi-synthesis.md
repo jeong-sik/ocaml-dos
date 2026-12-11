@@ -63,7 +63,10 @@ Munt(mt32emu)는 LGPL-2.1 이상이다. 이 저장소는 MIT 다. Munt 는 동�
   - `Midi_channel`: 채널 하나의 상태(프로그램, 뱅크, 컨트롤러, RPN, 벤드, 압력).
   - `Midi_sf2`: SF2 해석.
   - `Midi_gm`: GM 기기(채널 16 개, 목소리, SF2 재생).
-  - `Midi_mt32_rom`, `Midi_mt32`, `Midi_mt32_partial`: MT-32 ROM, 메모리와 파트, LA 합성.
+  - `Midi_sha1`: ROM 을 가리는 SHA-1.
+  - `Midi_mt32_rom`, `Midi_mt32_known`: MT-32 ROM 읽기와 실기 ROM 의 digest·지도 표.
+  - `Midi_mt32_memory`: MT-32 메모리와 SysEx.
+  - `Midi_mt32`, `Midi_mt32_partial`: 파트와 LA 합성.
   - `Midi_synth`: 기기 하나를 고르고 표본을 내는 얼굴.
 
 ### 시간과 표본
@@ -113,6 +116,8 @@ Munt(mt32emu)는 LGPL-2.1 이상이다. 이 저장소는 MIT 다. Munt 는 동�
   - SHA-1 은 표준 라이브러리에 없다. 라이브러리 안에 FIPS 180-4 대로 짠다.
   - 알려진 ROM 표(SHA-1, 기종, 판, 지도)는 인자로 받는다. 기본 표는 실기 ROM 의 digest 다. 시험은 시험이 만든 ROM 꼴 바이트와 그 digest 를 담은 표를 넘긴다. 시험만 지나가는 뒷문이 없다.
   - 읽은 뒤 지도를 ROM 에 대어 본다. PCM 표의 항목이 PCM ROM 안에 있는지, 음색 지도가 control ROM 안을 가리키는지 본다. 지도의 숫자를 잘못 옮겼으면 여기서 오류가 난다.
+  - Munt 는 PCM 표의 틀린 항목을 알리고 넘어간다(`Synth.cpp:684`). 이 구현은 멈춘다. 운영자가 고른 ROM 이 틀렸다는 뜻이기 때문이다.
+  - patch 최댓값이 음색 그룹 3, 음색 번호 63 을 넘게 두면 오류다. 그래야 patch 가 가리키는 음색이 늘 256 개 안에 있다.
 - `--midi` 를 주고 데이터가 없거나 틀리면 부팅 전에 오류로 멈춘다. 운영자가 요청한 소리를 낼 수 없기 때문이다. `--midi` 를 주지 않으면 `Silent` 다.
 
 ### 출력: 왼쪽·오른쪽과 모노
@@ -166,12 +171,18 @@ Munt(mt32emu)는 LGPL-2.1 이상이다. 이 저장소는 MIT 다. Munt 는 동�
 - ROM:
   - control ROM 64KB(1.xx, CM-32L) 또는 128KB(2.xx). SHA-1 로 판을 가리고 그 판의 지도를 쓴다.
   - PCM ROM 512KB(MT-32) 또는 1MB(CM-32L). 낱말마다 비트 순서를 되돌리고 로그 값을 선형 표본으로 바꾼다.
-  - 지도에서 읽는 것: PCM 표(위치·길이·반복·음높이), 음색 뱅크 A·B 64 개씩, 리듬 음색(30 또는 64), 리듬 건반 설정 85 개, partial reserve 9, pan 8, program 8.
+  - 지도에서 읽는 것: PCM 표(위치·길이·반복·음높이), 음색 뱅크 A·B 64 개씩, 리듬 음색(30 또는 64), 리듬 건반 설정 85 개, partial reserve 9, pan 9(파트 8 + 리듬), program 8.
+  - ROM 음색을 메모리에 옮길 때 칸마다 최댓값으로 자른다(`Synth.cpp:723-735`). 압축 음색은 꺼진 partial 을 저장하지 않는다. 그 자리는 앞 partial 의 사본이다. Munt 는 압축 음색의 partial 을 옮길 때 최댓값이 0 인 칸을 건너뛴다. 이 구현은 그 칸도 0 으로 둔다. 실제 ROM 의 partial 최댓값에 0 이 없으면 차이가 없다. 실기 ROM 으로 확인하지 못했다.
 - 메모리: 주소 지도의 영역마다 바이트 배열 하나다. patch temp(파트 8 + 리듬), rhythm setup, timbre temp 8, patch memory 128, timbre memory 64, system. 합성기는 음을 칠 때 이 배열에서 매개변수를 읽는다. 실기와 같은 길이다.
 - SysEx: `F0 41 dev 16 12 주소(3) 데이터… 체크섬 F7`. 체크섬은 주소와 데이터의 합을 128 로 나눈 나머지가 0 이 되게 하는 값이다. 틀리면 버린다.
   - 장치 번호 10h 는 전역 주소다. 00h-0Fh 는 그 MIDI 채널의 파트에 쓴다. 이때 00 xx xx 는 patch temp, 01 xx xx 는 rhythm setup, 02 xx xx 는 timbre temp 로 옮겨 쓴다(Munt `Synth::writeSysex`). 10h 보다 큰 장치 번호는 버린다(`Synth.cpp:1360`).
-  - 범위를 넘는 값은 그 칸의 최댓값으로 자른다. 주소 7F xx xx(All Reset)는 ROM 기본값으로 되돌린다.
-  - 화면 영역(20 00 00)과 지도에 없는 주소에 쓰는 바이트는 버리고 센다.
+  - 파트가 없는 채널과 리듬 파트의 채널은 파트 1 자리에 쓴다. Munt 를 따랐다. 실기에서 확인하지 못했다.
+  - 범위를 넘는 값은 그 칸의 최댓값으로 자른다. 최댓값이 0 인 칸(쓰지 않는 칸, 음색 뒤의 10바이트)은 바뀌지 않는다. 주소 7F xx xx(All Reset)는 ROM 기본값으로 되돌린다. 주소의 첫 바이트만 보고 정한다(`Synth.cpp:1528`).
+  - 한 번의 쓰기는 영역 끝을 넘으면 바로 다음 영역으로 이어진다. patch temp 다음이 rhythm setup 이다. 다음 영역이 없으면 나머지를 버린다.
+  - patch temp 를 쓰면 그 파트의 음색을 timbre temp 로 다시 옮긴다. 쓰기가 첫 파트의 fine tune(칸 3) 부터 시작하면 그 파트는 옮기지 않는다. 리듬 파트는 timbre temp 가 없다.
+  - master tune 은 쓸 때만 바뀐다. 전원 직후와 All Reset 뒤에는 칸에 4Ah 가 있어도 440Hz 로 난다. Munt 가 모든 ROM 에서 확인했다고 적은 동작이다(`Synth.cpp:2107-2112`).
+  - chanAssign 칸을 건드린 파트만 초기화한다. Munt 는 건드린 마지막 파트의 다음 파트까지 초기화한다(`Synth.cpp:1937-1942`). Munt 의 주석이 말하는 실기 동작은 건드린 파트다.
+  - 화면 영역(20 00 00)과 지도에 없는 주소에 쓰는 바이트는 버리고 센다. 쓰기 하나의 결과는 바뀐 파트 목록과 버린 바이트 수다. 세는 일은 단계 5 의 기기가 한다.
   - DT1(12h)만 쓴다. RQ1(11h)과 핸드셰이크 명령은 버린다.
 - 파트: 멜로디 파트 8 개와 리듬 파트. MIDI 채널은 system 영역의 chanAssign 을 따른다. 전원 직후 2-9 와 10 이다. 한 MIDI 채널이 파트 여럿을 움직일 수 있다(Munt `Synth.cpp:2040`). chanAssign 을 쓰면 바뀐 파트의 소리를 끊고 컨트롤러를 초기화한다.
 - 음색: program change → patch memory → 음색(그룹 A·B 는 ROM, Memory 는 사용자 음색, Rhythm) → timbre temp 로 복사.
