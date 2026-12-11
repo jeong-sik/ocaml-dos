@@ -20,9 +20,9 @@ let checki name got want =
 
 module S = Dos_opl_synth
 
-let synth writes =
+let synth ?(tick = 0) writes =
   let regs = Dos_opl.create () in
-  let s = S.create regs in
+  let s = S.create regs ~tick in
   let write (r, v) = Dos_opl.write regs r v; S.written s r in
   List.iter write writes;
   (s, write)
@@ -254,12 +254,42 @@ let test_rhythm () =
 let test_held_key () =
   let regs = Dos_opl.create () in
   List.iter (fun (r, v) -> Dos_opl.write regs r v) (one_operator ~fnum:0x244 ~block:4 ());
-  let s = S.create regs in
+  let s = S.create regs ~tick:0 in
   check "a held key does not sound" (Array.for_all (fun v -> v = 0) (run s 2000));
   let write (r, v) = Dos_opl.write regs r v; S.written s r in
   write (0xB0, 0x12);   (* key off *)
   write (0xB0, 0x32);   (* key on *)
   check "the next key-on sounds" (Array.exists (fun v -> abs v > 3000) (run s 2000))
+
+(* ---------- when sound starts ---------- *)
+
+(* The envelope's step pattern, both LFOs and the noise run on the chip's
+   sample index from cycle 0. A synthesizer started at index [k] makes,
+   for what is written from then on, the samples one started at 0 makes
+   from [k]. *)
+let test_start_time () =
+  let vib_trem_slow =
+    [ (0x20, 0xE1); (0x40, 0x00); (0x60, 0x80); (0x80, 0x0F); (0xC0, 0x01); (0xBD, 0xC0); (0xA0, 0x44);
+      (0xB0, 0x32) ]
+  in
+  (* hi-hat, snare and cymbal keyed together: their phases restart *)
+  let noise_drums = drum_voices @ [ (0xBD, 0x20 lor 0x08 lor 0x02 lor 0x01) ] in
+  List.iter
+    (fun (name, writes, n) ->
+      List.iter
+        (fun k ->
+          let early, write_early = synth [] in
+          ignore (run early k);
+          List.iter write_early writes;
+          let late, write_late = synth ~tick:k [] in
+          List.iter write_late writes;
+          let a = run early n and b = run late n in
+          let differ = ref 0 in
+          Array.iteri (fun i v -> if v <> b.(i) then incr differ) a;
+          check (Printf.sprintf "%s keyed at sample %d: started then or at 0 (%d of %d differ)" name k !differ n)
+            (!differ = 0))
+        [ 1; 4096; 100_003 ])
+    [ ("vibrato, tremolo, slow attack", vib_trem_slow, 20000); ("noise drums", noise_drums, 8192) ]
 
 (* ---------- ymfm ---------- *)
 
@@ -293,6 +323,7 @@ let () =
   test_repeat ();
   test_rhythm ();
   test_held_key ();
+  test_start_time ();
   test_ymfm ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;

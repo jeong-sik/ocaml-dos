@@ -498,7 +498,7 @@ let start_audio t ~rate ~cycle =
   t.audio <-
     Some
       { mix = Dos_audio.create ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
-        fm = Dos_opl_synth.create t.opl;
+        fm = Dos_opl_synth.create t.opl ~tick:(cycle / fm_cycles);
         fm_next = cycle / fm_cycles * fm_cycles };
   Option.iter (fun sb -> Dos_sb.on_output sb (fun at -> render_audio t ~until:at)) t.sb
 

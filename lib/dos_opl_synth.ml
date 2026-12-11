@@ -212,12 +212,48 @@ let load_globals t =
   t.rhythm <- bd land 0x20 <> 0;
   t.drums <- bd land 0x1F
 
+let bit n v = (v lsr n) land 1
+
+(* ---------- time ---------- *)
+
+(* The noise: x^23 + x^9 + 1, one step a sample, from 1 at sample 0. *)
+let noise_bits = 23
+let noise_tap = 9
+let noise_seed = 1
+
+let noise_step v =
+  let b = bit (noise_bits - 1) v lxor bit (noise_tap - 1) v in
+  ((v lsl 1) lor b) land ((1 lsl noise_bits) - 1)
+
+(* The noise at sample [n] without walking there. A step is linear over
+   GF(2): column j of its matrix is the image of bit j, so [n] steps are
+   the matrix to the power [n], found by squaring in about log2 n
+   products of 23 x 23 bit matrices. *)
+let noise_at n =
+  let apply m v =
+    let r = ref 0 in
+    for j = 0 to noise_bits - 1 do
+      if bit j v = 1 then r := !r lxor m.(j)
+    done;
+    !r
+  in
+  let after a b = Array.map (apply a) b in
+  let rec power acc m n =
+    if n = 0 then acc else power (if n land 1 = 1 then after m acc else acc) (after m m) (n lsr 1)
+  in
+  let identity = Array.init noise_bits (fun j -> 1 lsl j) in
+  let step = Array.init noise_bits (fun j -> noise_step (1 lsl j)) in
+  apply (power identity step n) noise_seed
+
 let new_op off =
   { off; trem = false; vib = false; held = false; ksr = false; mult2 = 1; ksl = 0; ar = 0; dr = 0;
     sl = 0; rr = 0; wave = Sine; level = 0; rks = 0; inc = 0; phase = 0; env = max_env;
     stage = Release; key = false; out = 0; out_prev = 0 }
 
-let create regs =
+(* The sample counter is the chip's sample index from cycle 0, so where
+   sound starts does not move the envelope's step pattern, the LFOs or
+   the noise. *)
+let create regs ~tick =
   let ch =
     Array.init channel_count (fun i ->
         let off = op_offset i in
@@ -226,7 +262,7 @@ let create regs =
   in
   let t =
     { regs; ch; waves = false; nts = false; am_deep = false; vib_deep = false; rhythm = false;
-      drums = 0; tick = 0; noise = 1; output = 0; clipped = 0 }
+      drums = 0; tick; noise = noise_at tick; output = 0; clipped = 0 }
   in
   load_globals t;
   for i = 0 to channel_count - 1 do load_channel t i done;
@@ -330,8 +366,6 @@ let melodic t ch ~am =
   if ch.additive then mo + emit c (op_output t c ~index:(index c) ~atten:(atten c ~am))
   else emit c (op_output t c ~index:(index c + mo) ~atten:(atten c ~am))
 
-let bit n v = (v lsr n) land 1
-
 (* Rhythm mode's three noisy drums take their phase from bits of the
    hi-hat's and the cymbal's phases and the noise generator (the YM2413
    rhythm study at github.com/andete/ym2413, results/rhythm, which the
@@ -385,13 +419,7 @@ let step_phase t ch op =
   in
   op.phase <- (op.phase + inc) land phase_mask
 
-(* x^23 + x^9 + 1, one step a sample *)
-let noise_bits = 23
-let noise_tap = 9
-
-let step_noise t =
-  let b = bit (noise_bits - 1) t.noise lxor bit (noise_tap - 1) t.noise in
-  t.noise <- ((t.noise lsl 1) lor b) land ((1 lsl noise_bits) - 1)
+let step_noise t = t.noise <- noise_step t.noise
 
 let sample_max = 32767
 let sample_min = -32768

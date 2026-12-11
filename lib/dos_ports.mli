@@ -129,10 +129,12 @@ val speaker_on : t -> bool
 val start_audio : t -> rate:int -> cycle:int -> unit
 (** Samples the PC speaker, the Sound Blaster's DAC and the OPL2 from
     [cycle] on, [rate] samples a second. The port side's own time is not
-    touched: a snapshot is the same with sound on or off. A port access that changes the speaker,
-    a write to 389h (229h), and a DSP change at its own cycle, first turn
-    the time before it into samples. The OPL2's synthesizer starts from
-    the registers as they are, every envelope silent ({!Dos_opl_synth.create}). *)
+    touched: a snapshot is the same with sound on or off. A port access
+    that changes the speaker, a write to 389h (229h), and a DSP change at
+    its own cycle, first turn the time before it into samples. The OPL2's
+    synthesizer starts from the registers as they are, every envelope
+    silent, its sample counter at [cycle]'s chip sample
+    ({!Dos_opl_synth.create}). *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The samples not taken yet, signed 16-bit little endian mono, up to

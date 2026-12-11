@@ -11,9 +11,9 @@
 
     This state is the sound's observer, not the machine's: a synthesizer
     starts when sound is turned on, and a snapshot does not carry it
-    (RFC 0006 decision 4). A new one reads the register file as it is,
-    with every envelope silent; a note that was sounding stays silent until
-    its next key-on.
+    (RFC 0006 decision 4). Its sample counter is machine time, so what is
+    written after it starts sounds the same whenever it started; what was
+    sounding before is not known ({!create}).
 
     Sources: the YM3812 Application Manual's tables (Table 3-1 multiples,
     3-2 rate key scaling, 3-4/3-5 level key scaling, 3-6 envelope times,
@@ -25,10 +25,20 @@
 
 type t
 
-val create : Dos_opl.t -> t
-(** A synthesizer playing the register file [regs]. Every envelope is at
-    its quietest and in release; a channel whose key-on bit is already set
-    counts as held, so it sounds only after a key-off and a new key-on. *)
+val create : Dos_opl.t -> tick:int -> t
+(** A synthesizer playing the register file from the chip's sample [tick]
+    on: that sample's index from cycle 0 (the cycle over 24 PIT ticks).
+    The envelope's step pattern, both LFOs and the noise run on the index,
+    so a note written from then on makes the same samples as in a
+    synthesizer started earlier.
+
+    What came before [tick] is not known. Every envelope is at its
+    quietest and in release. A channel whose key-on bit is already set
+    counts as held, so it sounds only after a key-off and a new key-on. An
+    operator counts its phase from [tick] until its next key-on; rhythm
+    mode's hi-hat, snare and cymbal read the phases of the hi-hat's and
+    the cymbal's operators, so those three match an earlier start only
+    once both operators have been keyed. *)
 
 val written : t -> int -> unit
 (** [written t reg]: register [reg] of the file changed. Call it after
