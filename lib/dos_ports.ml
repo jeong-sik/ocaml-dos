@@ -468,8 +468,15 @@ let render_audio t ~until =
     let speaker =
       Dos_audio.speaker t.pit2 ~data:(t.port_b land speaker_data_bit <> 0) ~speed:t.speed
     in
-    (* the DSP's DAC holds between the changes it tells of (on_output) *)
-    let sb = match t.sb with None -> 0 | Some sb -> Dos_audio.sb_level (Dos_sb.output sb) in
+    (* the DSP's DAC changes where it says, and where it tells of
+       (on_output) *)
+    let sb c =
+      match t.sb with
+      | None -> (0, max_int)
+      | Some sb ->
+        let v, next = Dos_sb.output_at sb c in
+        (Dos_audio.sb_level v, next)
+    in
     let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
     Dos_audio.render a.mix ~until (fun c ->
         (* the OPL2 makes a sample at each of its ticks and holds it until
@@ -479,7 +486,9 @@ let render_audio t ~until =
           a.fm_next <- a.fm_next + fm_cycles
         done;
         let level, next = speaker c in
-        (level + sb + Dos_audio.fm_level (Dos_opl_synth.output a.fm), min next a.fm_next))
+        let dac, dac_next = sb c in
+        (level + dac + Dos_audio.fm_level (Dos_opl_synth.output a.fm),
+         min (min next dac_next) a.fm_next))
 
 let catch_up_audio t = render_audio t ~until:t.now
 
