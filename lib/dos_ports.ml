@@ -485,10 +485,11 @@ let render_audio t ~until =
           Dos_opl_synth.sample a.fm;
           a.fm_next <- a.fm_next + fm_cycles
         done;
+        (* every source so far is the same on both sides *)
         let level, next = speaker c in
         let dac, dac_next = sb c in
-        (level + dac + Dos_audio.fm_level (Dos_opl_synth.output a.fm),
-         min (min next dac_next) a.fm_next))
+        let both = level + dac + Dos_audio.fm_level (Dos_opl_synth.output a.fm) in
+        (both, both, min (min next dac_next) a.fm_next))
 
 let catch_up_audio t = render_audio t ~until:t.now
 
@@ -502,11 +503,11 @@ let opl_written t reg =
 (* The OPL2's ticks lie on a grid from cycle 0, so where sound starts does
    not move them. [cycle] is the host's: [now] is machine state and stays
    as the last step left it. *)
-let start_audio t ~rate ~cycle =
+let start_audio ?(channels = Dos_audio.Mono) t ~rate ~cycle =
   let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
   t.audio <-
     Some
-      { mix = Dos_audio.create ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
+      { mix = Dos_audio.create ~channels ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
         fm = Dos_opl_synth.create t.opl ~tick:(cycle / fm_cycles);
         fm_next = cycle / fm_cycles * fm_cycles };
   Option.iter (fun sb -> Dos_sb.on_output sb (fun at -> render_audio t ~until:at)) t.sb
