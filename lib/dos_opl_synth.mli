@@ -47,7 +47,7 @@ val written : t -> int -> unit
     that falls starts the release. *)
 
 val sample : t -> unit
-(** Makes the next sample (one every 72 clocks of the chip, 49716 a
+(** Makes the next sample (one every 72 clocks of the chip, 49715.92 a
     second) and moves every phase, envelope and LFO on by one sample. *)
 
 val output : t -> int

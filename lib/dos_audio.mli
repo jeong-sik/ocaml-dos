@@ -12,8 +12,12 @@
 type t
 
 val opl2_rate : int
-(** 49716 Hz: the YM3812 at 3.579545 MHz (14.31818 MHz / 4) makes one
-    sample every 72 clocks (ModdingWiki, "OPL chip"). *)
+(** 49716 Hz, the rate the machine's sound is taken at. The YM3812 at
+    3.579545 MHz (14.31818 MHz / 4) makes one sample every 72 clocks,
+    49715.92 a second (ModdingWiki, "OPL chip"), so its samples are a
+    little longer than these: each of these blends two neighbouring chip
+    samples by the cycles it shares with them, a weight that turns once
+    every 12 s. *)
 
 val opl2_pit_ticks : int
 (** 24: the PIT counts at 14.31818 MHz / 12, a third of the OPL2's clock,
