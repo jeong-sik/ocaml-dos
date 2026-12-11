@@ -130,9 +130,9 @@ let wav_header ~channels ~rate ~data_bytes =
   Bytes.set_int32_le b 40 (Int32.of_int data_bytes);
   b
 
-let sb_step = 128
+let sb_shift = 1
 
-let sb_level dac = dac * sb_step
+let sb_level dac = dac asr sb_shift
 
 let fm_shift = 1
 

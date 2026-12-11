@@ -89,13 +89,13 @@ val speaker : Dos_pit.t -> data:bool -> speed:int -> int -> int * int
     the machine's snapshot as it was. The PIT must not have been called
     past the cycles asked for. *)
 
-val sb_step : int
-(** The level of one step of the Sound Blaster's 8-bit DAC. A full swing
-    (-128..127) takes half the 16-bit range, so the speaker and the FM
-    chip still fit beside it. *)
+val sb_shift : int
+(** A Sound Blaster DAC output is halved: a full swing takes half the
+    16-bit range, so the speaker and the FM chip still fit beside it. An
+    8-bit sample's step is 128. *)
 
 val sb_level : int -> int
-(** The level of a DAC output of -128..127 ({!Dos_sb.output_at}). The DSP
+(** The level of a signed 16-bit DAC output ({!Dos_sb.output_at}). The DSP
     says where its DAC next changes by itself (the codes of an ADPCM
     byte) and tells the caller before any other change
     ({!Dos_sb.on_output}). *)

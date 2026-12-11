@@ -115,9 +115,9 @@ val advance : t -> hz:int -> now:int -> dma:Dos_dma.byte Dos_dma.t -> mem:Bytes.
 
 val output_at : t -> int -> int * int * int
 (** [output_at t c]: what the left and the right DAC put out at CPU cycle
-    [c], -128..127 each, and the first cycle after [c] at which either may
-    change by itself ([max_int] when both hold). A value is an 8-bit
-    sample less 80h, or 0 while the speaker is off (D3h, a reset,
+    [c], as signed 16-bit levels, and the first cycle after [c] at which
+    either may change by itself ([max_int] when both hold). An 8-bit
+    sample v puts out (v - 80h) x 256; the speaker off puts out 0 (D3h, a reset,
     power-on; DOSBox [init_speaker_state] for an SB Pro and before). The
     last sample holds after a block ends. Both DACs play the same, except
     for the 8-bit DMA bytes of an SB Pro 2 with its stereo switch on.

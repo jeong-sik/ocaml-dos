@@ -96,7 +96,7 @@ let plateaus s ~levels =
     [] s
   |> List.rev
 
-let level b = Dos_audio.sb_level (b - 0x80)
+let level b = Dos_audio.sb_level ((b - 0x80) lsl 8)
 
 let test_direct () =
   let m, s = play direct in

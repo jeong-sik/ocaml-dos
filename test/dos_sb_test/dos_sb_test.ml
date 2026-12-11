@@ -24,11 +24,13 @@ let check_int name got want =
 let hz = Dos_ports.speed_hz Dos_ports.pc_speed
 let us n = n * hz / 1_000_000
 
-(* An SB 2.0 plays one DAC on both sides: its value and next change. *)
+(* An SB 2.0 plays one DAC on both sides: its 8-bit value less 80h, and
+   its next change. *)
 let mono_at sb c =
   let l, r, next = Dos_sb.output_at sb c in
   check "an SB 2.0 plays the same on both sides" (l = r);
-  (l, next)
+  check "an 8-bit sample plays at 256 times its step" (l land 0xFF = 0);
+  (l asr 8, next)
 
 type rig = { sb : Dos_sb.t; dma : Dos_dma.byte Dos_dma.t; mem : Bytes.t; mutable now : int }
 

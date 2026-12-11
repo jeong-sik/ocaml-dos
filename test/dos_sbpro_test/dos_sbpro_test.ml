@@ -168,7 +168,7 @@ let load r bytes = List.iteri (fun i b -> Bytes.set_uint8 r.mem (data_at + i) b)
 (* The left and right DAC values, 0..255, at the rig's cycle. *)
 let sides r =
   let l, rr, _ = Dos_sb.output_at r.sb r.now in
-  (l + 0x80, rr + 0x80)
+  ((l asr 8) + 0x80, (rr asr 8) + 0x80)
 
 (* Plays [bytes] as one block of [code] ([per_byte] samples a byte): the
    DAC values at each byte's own cycle. The block's IRQ comes with its
@@ -496,7 +496,7 @@ let plateaus s ~levels =
     [] s
   |> List.rev
 
-let level b = Dos_audio.sb_level (b - 0x80)
+let level b = Dos_audio.sb_level ((b - 0x80) lsl 8)
 
 let test_reset_sounds_as_sb2 () =
   let code = dma [ 0x08; 0x48; 0x88; 0xC8; 0xF8 ] in
