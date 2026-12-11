@@ -367,9 +367,22 @@ let melodic t ch ~am =
   else emit c (op_output t c ~index:(index c + mo) ~atten:(atten c ~am))
 
 (* Rhythm mode's three noisy drums take their phase from bits of the
-   hi-hat's and the cymbal's phases and the noise generator (the YM2413
-   rhythm study at github.com/andete/ym2413, results/rhythm, which the
-   OPL2 shares). The bass drum and the tom are ordinary operators. *)
+   hi-hat's and the cymbal's operator phases and the noise generator, as
+   the YM2413 measurements (github.com/andete/ym2413, results/rhythm)
+   give them. The sources part in three places; each choice takes the
+   two that agree:
+   - the phase select's middle term is hi-hat bit 3 xor cymbal bit 5, as
+     those measurements and Nuked-OPL3's die-derived logic have it; ymfm
+     takes hi-hat bit 3 alone;
+   - the cymbal's phase is 100h, the waveform's peak, as the measurements
+     and ymfm have it (the test matches ymfm's cymbal level); Nuked-OPL3
+     has 80h, 3 dB lower;
+   - noise bit 1 gives the hi-hat D0h when the select is 0, and the
+     snare 100h when hi-hat bit 8 is 0, as the measurements and
+     Nuked-OPL3 have it. ymfm's noise generator
+     is another recurrence, so against it the polarity of a random bit
+     cannot be told.
+   The bass drum and the tom are ordinary operators. *)
 let rhythm_sum t ~am =
   let bd = t.ch.(bass_drum) and hs = t.ch.(hat_snare) and tt = t.ch.(tom_cymbal) in
   let hh = index hs.m land index_mask and tc = index tt.c land index_mask in

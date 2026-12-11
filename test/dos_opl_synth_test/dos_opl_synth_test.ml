@@ -250,6 +250,80 @@ let test_rhythm () =
       check (Printf.sprintf "channel %d melodic: %d crossings, want %d" ch got want) (abs (got - want) <= 1))
     [ 6; 7; 8 ]
 
+(* Each drum alone: only its own operators can attack (AR 15), the other
+   four drums' never do (AR 0). Table 3-9: bass drum 10h and 13h (channel
+   6), hi-hat 11h and snare 14h (channel 7), tom 12h and cymbal 15h
+   (channel 8). Channel 7 at F-number 200h, block 2: its first operator
+   turns 1024 phase units a sample. *)
+let drums =
+  [ ("bass drum", 0x10, [ 0x10; 0x13 ]); ("hi-hat", 0x01, [ 0x11 ]); ("snare", 0x08, [ 0x14 ]);
+    ("tom", 0x04, [ 0x12 ]); ("cymbal", 0x02, [ 0x15 ]) ]
+
+let drum_alone audible =
+  List.concat_map
+    (fun off ->
+      let rates = if List.mem off audible then 0xF0 else 0x00 in
+      [ (0x20 + off, 0x21); (0x40 + off, 0x00); (0x60 + off, rates); (0x80 + off, 0x0F) ])
+    [ 0x10; 0x11; 0x12; 0x13; 0x14; 0x15 ]
+  @ [ (0xA6, 0x58); (0xB6, 0x09); (0xA7, 0x00); (0xB7, 0x0A); (0xA8, 0x58); (0xB8, 0x09) ]
+
+let hh_inc = 1024
+let index_shift = 9  (* the top 10 of the phase's 19 bits pick the point *)
+
+(* sign changes between samples that are not 0 *)
+let sign_changes s =
+  let c = ref 0 and last = ref 0 in
+  Array.iter
+    (fun v ->
+      if v <> 0 then begin
+        if !last <> 0 && (v < 0) <> (!last < 0) then incr c;
+        last := v
+      end)
+    s;
+  !c
+
+let magnitudes s =
+  List.sort_uniq compare (Array.to_list (Array.map abs s))
+
+let test_drums () =
+  (* a drum's key bit sounds its own operators and no other drum's *)
+  List.iter
+    (fun (name, _, ops) ->
+      List.iter
+        (fun (keyed, bit, _) ->
+          let s, _ = synth (drum_alone ops @ [ (0xBD, 0x20 lor bit) ]) in
+          let r = rms (run s 4096) in
+          if String.equal keyed name then check (Printf.sprintf "%s sounds (rms %.0f)" name r) (r > 1000.)
+          else check (Printf.sprintf "the %s's key leaves the %s's operators silent" keyed name) (r = 0.))
+        drums)
+    drums;
+  let alone ops bit =
+    let s, _ = synth (drum_alone ops @ [ (0xBD, 0x20 lor bit) ]) in
+    ignore (run s settle);
+    run s 16384
+  in
+  (* The snare's phase is 0 or 100h, 200h or 300h: its sign is bit 8 of
+     the hi-hat operator's phase, which turns every 256 of 1024 points. *)
+  let sd = alone [ 0x14 ] 0x08 in
+  let want = Array.length sd * hh_inc / (1 lsl index_shift) / 256 in
+  let got = sign_changes sd in
+  check (Printf.sprintf "snare follows hi-hat phase bit 8: %d sign changes, want %d +-1" got want)
+    (abs (got - want) <= 1);
+  (* The cymbal's phase is 100h or 300h: the waveform's peak, full volume
+     at every sample (4084 twice, in DAC steps of 16). *)
+  let tc = magnitudes (alone [ 0x15 ] 0x02) in
+  check
+    (Printf.sprintf "cymbal at full volume: %s" (String.concat " " (List.map string_of_int tc)))
+    (List.for_all (fun v -> v >= 8160 && v <= 8176) tc);
+  (* The hi-hat's phase is D0h or 34h, mirrored by the phase select bit:
+     sin 73.3 and 18.5 degrees of full volume. *)
+  let hh = magnitudes (alone [ 0x11 ] 0x01) in
+  let near level v = abs (v - level) <= level / 100 in
+  check
+    (Printf.sprintf "hi-hat at two levels: %s" (String.concat " " (List.map string_of_int hh)))
+    (List.for_all (fun v -> near 7824 v || near 2584 v) hh
+    && List.exists (near 7824) hh && List.exists (near 2584) hh)
+
 (* ---------- a new synthesizer on keyed registers ---------- *)
 
 (* What restoring a snapshot does: the registers come back with the key
@@ -317,7 +391,15 @@ let test_ymfm () =
           worst := max !worst d)
         c.samples;
       check (Printf.sprintf "ymfm %s: %d samples past one DAC step (worst %d)" c.name !bad !worst) (!bad = 0))
-    Ymfm_reference.cases
+    Ymfm_reference.cases;
+  (* within 3%: the share of full-volume samples moves with the noise *)
+  List.iter
+    (fun (l : Ymfm_reference.level) ->
+      let s, _ = synth l.drum_writes in
+      let mine = Array.sub (run s (l.from + l.count)) l.from l.count in
+      let r = rms mine in
+      check (Printf.sprintf "ymfm %s: rms %.0f, ymfm %.0f" l.drum r l.rms) (Float.abs (r -. l.rms) <= 0.03 *. l.rms))
+    Ymfm_reference.levels
 
 let () =
   test_tables ();
@@ -326,6 +408,7 @@ let () =
   test_note_select ();
   test_repeat ();
   test_rhythm ();
+  test_drums ();
   test_held_key ();
   test_start_time ();
   test_ymfm ();
