@@ -26,6 +26,12 @@ type t = {
 
 let dest t = t.dest
 
+(* a source whose value is fixed for the note: no controller, the
+   note-on velocity and key *)
+let fixed m = match m.src with One | Velocity | Key -> true | Key_pressure | Channel_pressure | Pitch_wheel | Wheel_sensitivity | Cc _ -> false
+
+let varies t = not (fixed t.primary && fixed t.secondary)
+
 (* 8.2: bits 0-6 index, 7 CC, 8 D, 9 P, 10-15 type *)
 let index_mask = 0x7F
 let cc_bit = 0x80

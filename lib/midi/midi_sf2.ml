@@ -165,12 +165,45 @@ let read_mods s (n, at) =
 
 let read_gens s (n, at) = Array.init n (fun i -> (u16 s (at i), s16 s (at i + 2)))
 
+(* A zone keeps at most this many modulators: what a voice does for each
+   controller message is bounded whatever the bank. Real banks hold a
+   handful a zone. *)
+let mods_per_zone = 64
+
+(* 7.4, 7.8: within a zone, two modulators are the same one when these
+   three match; the transform is not part of it (9.5.1's identity across
+   zones adds it) *)
+module Identity = Map.Make (struct
+  type t = int * int * int
+
+  let compare = compare
+end)
+
+let identity m = (m.source, m.dest, m.amount_source)
+
+(* A zone's modulators with each identity once, the later of two
+   identical ones in the place of the first (7.4, 7.8), then the first
+   [mods_per_zone] of them. A balanced map keeps it n log n whatever the
+   file holds. *)
+let zone_mods ml =
+  let place, _ =
+    List.fold_left
+      (fun (place, n) m ->
+        match Identity.find_opt (identity m) place with
+        | Some (i, _) -> (Identity.add (identity m) (i, m) place, n)
+        | None -> (Identity.add (identity m) (n, m) place, n + 1))
+      (Identity.empty, 0) ml
+  in
+  Identity.fold (fun _ (i, m) acc -> if i < mods_per_zone then (i, m) :: acc else acc) place []
+  |> List.sort (fun (i, _) (j, _) -> Int.compare i j)
+  |> List.map snd
+
 (* One zone's generators as 7.5 and 7.9 read them: a key range counts
    only as the first generator, a velocity range only as the first or
    right after the key range, and the link generator ends the list (what
    follows it is ignored). Ranges come out of the list; an unknown
-   generator is dropped. A second generator of a kind replaces the first
-   when the voice sums them (7.5), so the list keeps file order. *)
+   generator is dropped; of two of a kind the first is ignored (7.5,
+   7.9), so a zone keeps at most one of each. *)
 type read_zone = { r_gens : (int * int) list; r_keys : range option; r_vels : range option; r_target : int option }
 
 let read_zone ~link gl =
@@ -186,7 +219,10 @@ let read_zone ~link gl =
       else if op >= gen_count then go (i + 1) keys vels acc rest
       else go (i + 1) keys vels ((op, amount) :: acc) rest
   in
-  go 0 None None [] gl
+  let r = go 0 None None [] gl in
+  let last = Array.make gen_count None in
+  List.iter (fun (g, v) -> last.(g) <- Some v) r.r_gens;
+  { r with r_gens = List.filter_map Fun.id (List.init gen_count (fun g -> Option.map (fun v -> (g, v)) last.(g))) }
 
 (* The zones of [count] headers: header [i] owns bags [bag i] to
    [bag (i + 1)), bag [j] owns generators and modulators from its own
@@ -209,7 +245,7 @@ let zones_of ~what ~link ~count ~bag_of_header ~bags ~gens ~mods =
   done;
   let zone j =
     let g0, m0 = bags.(j) and g1, m1 = bags.(j + 1) in
-    (read_zone ~link (Array.to_list (Array.sub gens g0 (g1 - g0))), Array.to_list (Array.sub mods m0 (m1 - m0)))
+    (read_zone ~link (Array.to_list (Array.sub gens g0 (g1 - g0))), zone_mods (Array.to_list (Array.sub mods m0 (m1 - m0))))
   in
   Array.init count (fun i ->
       let b0 = bag_of_header i and b1 = bag_of_header (i + 1) in

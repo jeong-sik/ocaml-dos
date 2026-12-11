@@ -11,7 +11,8 @@
     left and [v * p] right. {!mono} is their sum, the voices' levels
     whatever their pan. All three are clipped to 16 bits; {!clipped}
     counts the samples where any of them was. The devices that make
-    sound come with RFC 0009's later stages; {!Silent} is always 0. *)
+    sound are {!General_midi} and, with RFC 0009's later stages, the MT-32;
+    {!Silent} is always 0. *)
 
 type device =
   | Silent

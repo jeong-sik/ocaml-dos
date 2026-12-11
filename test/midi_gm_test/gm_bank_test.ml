@@ -25,7 +25,32 @@ let test_structure () =
   let i0 = (S.instruments b).(0) in
   check "a later zone without a sample is ignored" (i0.global = None && Array.length i0.zones = 2);
   let b = parse_or_fail (B.build samples [ one_inst [ lz ~after:[ (S.gen_attenuation, 960) ] 0 ] ] [ one_preset 0 ]) in
-  close "a generator after the sample is ignored" (steady_level ~b 60) settled ~rel:5e-3
+  close "a generator after the sample is ignored" (steady_level ~b 60) settled ~rel:5e-3;
+  (* 100 modulators of distinct identities, then one identical to the
+     first with another amount: the first 64 stay, the first with the
+     later amount *)
+  let to_pan src amount = B.modulator src S.gen_pan amount in
+  let mods = List.init 100 (fun i -> to_pan i 1) @ [ to_pan 0 7 ] in
+  let b = parse_or_fail (B.build samples [ one_inst [ B.zone ~mods 0 ] ] [ one_preset 0 ]) in
+  let kept = (S.instruments b).(0).zones.(0).mods in
+  checki "a zone keeps 64 modulators" (List.length kept) S.mods_per_zone;
+  checki "the first of them in the file" (List.nth kept (S.mods_per_zone - 1)).source (S.mods_per_zone - 1);
+  checki "an identical later one replaces the first in its place" (List.hd kept).amount 7;
+  (* 7.4, 7.8: within a zone the transform is not part of the identity *)
+  let cc1 = 0x80 lor 1 and absolute = 2 in
+  let mods = [ B.modulator cc1 S.gen_filter_fc (-1000); B.modulator ~transform:absolute cc1 S.gen_filter_fc 500 ] in
+  let b = parse_or_fail (B.build samples [ one_inst [ B.zone ~mods 0 ] ] [ one_preset 0 ]) in
+  (match (S.instruments b).(0).zones.(0).mods with
+   | [ m ] -> checki "a second modulator of another transform replaces the first" m.transform absolute
+   | l -> checki "a second modulator of another transform replaces the first" (List.length l) 1);
+  (* 7.5, 7.9: of two generators of a kind the first is ignored *)
+  let gens = List.init 1000 (fun i -> (S.gen_pan, i - 500)) in
+  let b = parse_or_fail (B.build samples [ one_inst [ B.zone ~gens 0 ] ] [ one_preset 0 ]) in
+  (match (S.instruments b).(0).zones.(0).gens with
+   | [ (g, v) ] ->
+     checki "1000 pans keep pan" g S.gen_pan;
+     checki "1000 pans keep one, the last" v 499
+   | l -> checki "1000 pans keep one, the last" (List.length l) 1)
 
 let test_refused () =
   refused "an empty file is refused" "";
@@ -70,6 +95,9 @@ let test_ranges () =
   let b = single ~iglobal:(B.global ~gens:[ keys 60 60 ] ()) () in
   checki "a local zone takes the global key range" (sounds b 61 100) 0;
   checki "and plays inside it" (sounds b 60 100) 1;
+  let b = single ~iglobal:(B.global ~gens:[ vels 1 10 ] ()) () in
+  checki "a local zone takes the global velocity range" (sounds b 60 100) 0;
+  checki "and plays inside that" (sounds b 60 5) 1;
   let b = single ~iglobal:(B.global ~gens:[ keys 60 60 ] ()) ~igens:[ keys 61 61 ] () in
   checki "its own key range wins" (sounds b 61 100) 1;
   let b = single ~pgens:[ keys 70 70 ] () in

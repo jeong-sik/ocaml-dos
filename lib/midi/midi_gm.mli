@@ -9,7 +9,9 @@
     {b Notes.} A note on plays one voice for every preset zone and
     instrument zone whose key and velocity ranges hold the note (7.3, 7.7),
     in file order, at most {!voices} of them; it looks at no more than
-    {!pairs_per_note} zone pairs, which bounds its work for any bank.
+    {!pairs_per_note} zone pairs. With a zone's modulators bounded too
+    ({!Midi_sf2.mods_per_zone}), a note on and a controller message do
+    bounded work whatever the bank.
     The same key on the same channel releases the voices it had first. A
     voice with an exclusive class cuts, within 1 ms, the other voices of
     its channel with that class (8.1.2: 57). A note off releases the key's

@@ -8,10 +8,11 @@
     fast envelope does not click and the sound follows the envelope one
     block late (16 samples, 0.3 ms at 49716 Hz).
 
-    The filter ({!Midi_svf}) runs only while the zone asks for it: a
-    cutoff below 13500 cents or one that moves, or a resonance above 0.
-    When a controller turns it on mid-note it starts from the sample's
-    current value.
+    The filter ({!Midi_svf}) runs for the whole note when the zone asks
+    for it at the note's start: a cutoff below 13500 cents or one that
+    moves, a resonance above 0, or a modulator from a controller, the
+    wheel or pressure to any of them. Otherwise it never runs: a filter
+    switched in or out mid-note would jump.
 
     The sample is read with four-point Catmull-Rom interpolation at 1/256
     of a point. In a loop the points past the loop end are read from the

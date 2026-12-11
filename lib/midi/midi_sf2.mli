@@ -22,10 +22,15 @@
 
     {b Samples} that cannot be played are kept in {!samples} but every
     zone that plays one is dropped: a sample in ROM (type bit 15; there is
-    no ROM here), one that lies outside [smpl], one of rate 0.
+    no ROM here), one that lies outside [smpl], one of rate 0. 7.10 would
+    refuse the file for a ROM sample without an [irom] chunk and play a
+    rate of 0 at some practical rate; RFC 0009 drops the zones instead,
+    so a bank with one bad sample still plays the rest.
 
-    {b Modulators} are kept as read; {!Midi_sf2_mod} decides which it can
-    use. *)
+    {b Modulators} of a zone are kept once per source, destination and
+    amount source, the later of two such in the place of the first (7.4,
+    7.8), and at most {!mods_per_zone} of them, the first in the file
+    whether {!Midi_sf2_mod} can use them or not. *)
 
 type modulator = {
   source : int;      (** sfModSrcOper *)
@@ -41,8 +46,9 @@ type range = { lo : int; hi : int }
 type zone = {
   gens : (int * int) list;
       (** Generator number (0-60) and its amount as a signed 16-bit value,
-          in file order, without the ranges and the link generator. *)
-  mods : modulator list;
+          without the ranges and the link generator; each number once,
+          the last of a kind in the zone (7.5, 7.9), in number order. *)
+  mods : modulator list;  (** at most {!mods_per_zone} *)
   target : int;
       (** The instrument (in a preset zone) or sample (in an instrument
           zone) the zone plays; -1 in a global zone. *)
@@ -81,6 +87,10 @@ val parse : string -> (t, string) result
 val presets : t -> preset array
 val instruments : t -> instrument array
 val samples : t -> sample array
+
+val mods_per_zone : int
+(** 64: what a voice does for each controller message stays bounded
+    whatever the bank. *)
 
 val find_preset : t -> bank:int -> program:int -> preset option
 (** The first preset of that bank and program in the file that has a

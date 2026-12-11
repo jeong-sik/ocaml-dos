@@ -31,13 +31,19 @@ val of_file : Midi_sf2.modulator -> t option
 
 val dest : t -> int
 
+val varies : t -> bool
+(** Whether the modulator's value can change while a note sounds: a
+    source of either input other than no controller, note-on velocity
+    and key number. *)
+
 val defaults : t list
 
 val instrument_list : global:Midi_sf2.modulator list -> local:Midi_sf2.modulator list -> t list
 (** The modulators of an instrument zone: the defaults, then the global
     zone's, then the local zone's; one identical to an earlier one (same
-    source, destination, amount source and transform) replaces it (9.5),
-    within one zone too (7.4, 7.8). Linear in the modulators' number. *)
+    source, destination, amount source and transform) replaces it (9.5).
+    Within one zone {!Midi_sf2} has already kept one of each (7.4, 7.8).
+    Linear in the modulators' number. *)
 
 val preset_list : t list -> global:Midi_sf2.modulator list -> local:Midi_sf2.modulator list -> t list
 (** An instrument zone's list with a preset zone's modulators on top: the

@@ -38,6 +38,8 @@ let seconds s = Float.to_int (s *. Float.of_int rate)
 
 let constant v n = Array.make n v
 let looped points = B.sample ~loop:(100, Array.length points - 100) points
+let const = looped (constant level 2000)
+let one = 0 (* the modulator source "no controller": 1 *)
 
 (* a sine of 100 points: 441 Hz at its root key *)
 let sine_period = 100

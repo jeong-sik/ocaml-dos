@@ -11,6 +11,13 @@
     {b Resonance} r cB: above 0, Q = 10^(r/200), so the gain at the
     cutoff stands r cB above the gain at DC. At 0 and below, Q = 1/sqrt 2,
     flat up to the cutoff. The gain at DC is r/2 cB below unity (9.1.3).
+    The step from 0 to the smallest resonance above it is a step in the
+    gain at the cutoff, from -3 dB to 0 dB over DC, as 8.1.3 reads.
+
+    {b Precision.} The input is scaled by the DC gain to 1/256 of a
+    sample step, so a quiet input through a high resonance keeps its
+    shape. Each step's rounding can leave a still input's output a few
+    hundredths of a step off its DC level, circling it.
 
     {b Range.} Input values are 16-bit samples, a little past them where
     interpolation overshoots. The state stops at 256 times full scale
@@ -23,14 +30,18 @@ type t
 val create : unit -> t
 (** At rest, with the cutoff at 0: {!set} before {!run}. *)
 
-val set : t -> turns:int -> q_cb_q8:int -> unit
+val set : t -> turns:int -> q_cb_q8:int -> glide:int -> unit
 (** The cutoff as a part of the sample rate in 2^-32, from above 0 to
-    0.45 of it; the resonance in 1/256 cB. The state stays. *)
+    0.45 of it; the resonance in 1/256 cB. The state stays. The cutoff
+    and Q change at once; the gain at DC moves straight to its new value
+    across the next [glide] samples, so a resonance that jumps does not
+    jump the level (a cutoff near the top of the band would follow the
+    jump within a sample). The first [set] after {!reset}, or one with
+    [glide <= 0], takes the gain at once. *)
 
-val prime : t -> int -> unit
-(** The state the filter settles at after an input that stood still at
-    this value: the output starts at the value's DC level. [prime t 0]
-    puts the filter at rest. *)
+val reset : t -> unit
+(** The filter at rest, its coefficients kept; a glide under way ends
+    at its target. *)
 
 val run : t -> int -> int
 (** One sample through the filter. *)

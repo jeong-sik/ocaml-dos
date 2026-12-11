@@ -5,7 +5,6 @@
 
 open Gm_fixture
 
-let const = looped (constant level 2000)
 let at a s = Float.of_int a.(seconds s)
 let pitch0 b key = pitch ~b ~prog:0 key
 let cents c = Float.pow 2. (c /. 1200.)
@@ -81,7 +80,6 @@ let test_vibrato () =
 (* ---------- levels ---------- *)
 
 let level_of ?(vel = 127) b = steady_level ~b ~prog:0 ~vel 60
-let one = 0 (* the modulator source "no controller": 1 *)
 let to_atten amount = B.modulator one S.gen_attenuation amount
 
 let test_levels () =
@@ -251,97 +249,10 @@ let test_loops () =
   check "loop start coarse keeps the second half" (snd (signs 32768 [ (S.gen_loop_start_coarse, 1) ] 1.6));
   check "loop end coarse keeps the first half" (fst (signs 32768 [ (S.gen_loop_end_coarse, -1) ] 0.8))
 
-(* ---------- the filter ---------- *)
-
-let rms_of ?(key = 60) ?(s = 0.05) b =
-  let gm = device_of b in
-  on gm key;
-  skip gm (seconds s);
-  rms (mono (render gm (seconds 0.5)))
-
-let fc_of_hz hz = Float.to_int (Float.round (1200. *. Float.log2 (hz /. 8.1757989156)))
-
-let test_filter () =
-  let level_of prog key =
-    let gm = device () in
-    program gm prog;
-    on gm key;
-    skip gm (seconds 0.05);
-    rms (mono (render gm (seconds 0.2)))
-  in
-  (* cutoff 6000 cents, 262 Hz; key 96 plays 3528 Hz, near four octaves
-     above, where two poles take about 48 dB off *)
-  let open96 = level_of 1 96 and shut = level_of 4 96 in
-  check (Printf.sprintf "far above the cutoff is 40 dB down (%.1f dB)" (20. *. Float.log10 (shut /. open96)))
-    (shut < open96 /. 100.);
-  let open_ = level_of 1 24 and shut24 = level_of 4 24 in
-  close "two octaves below the cutoff passes" shut24 open_ ~rel:0.06;
-  (* at the cutoff: 3 dB down with no resonance; r cB above the DC gain,
-     itself r/2 cB down, with resonance r (8.1.3: 9) *)
-  let fc = fc_of_hz sine_hz in
-  let open60 = rms_of (single ()) in
-  let at_cutoff q = rms_of (single ~igens:[ (S.gen_filter_fc, fc); (S.gen_filter_q, q) ] ()) /. open60 in
-  close "no resonance: 3 dB down at the cutoff" (at_cutoff 0) (db (-3.01)) ~rel:2e-2;
-  close "resonance 100: 5 dB up at the cutoff" (at_cutoff 100) (db 5.) ~rel:3e-2;
-  close "resonance 300: 15 dB up" (at_cutoff 300) (db 15.) ~rel:3e-2;
-  (* resonance 200 rings 12 ms a time constant at 262 Hz: 0.2 s settles it *)
-  let dc q = steady_level ~s:0.2 ~b:(single ~sample:const ~igens:[ (S.gen_filter_fc, 6000); (S.gen_filter_q, q) ] ()) 60 in
-  close "no resonance passes DC whole" (dc 0) settled ~rel:5e-3;
-  close "resonance 200 takes DC 10 dB down" (dc 200) (settled *. db (-10.)) ~rel:5e-3;
-  (* the modulation envelope (at full sustain) and LFO move the cutoff *)
-  let moved gens = rms_of ~key:96 (single ~igens:((S.gen_filter_fc, 6000) :: gens) ()) in
-  close "modEnvToFilterFc +6000 opens the filter" (moved [ (S.gen_mod_env_to_fc, 6000) ]) open96 ~rel:5e-2;
-  check "modLfoToFilterFc +6000 opens it part of the time"
-    (moved [ (S.gen_mod_lfo_to_fc, 6000) ] > 10. *. shut);
-  (* a controller that turns the filter on mid-note: CC74 to the cutoff,
-     -6000 cents at full, from the open 13500 *)
-  let cc74 = 0x80 lor 74 in
-  let gm = device_of (single ~sample:const ~imods:[ B.modulator cc74 S.gen_filter_fc (-6000) ] ()) in
-  on gm 60;
-  skip gm (seconds 0.05);
-  let before = now gm in
-  cc gm 74 127;
-  let after = mono (render gm 64) in
-  check (Printf.sprintf "a filter coming in mid-note keeps the level (%g, low %d)" before
-           (Array.fold_left min max_int after))
-    (Array.for_all (fun v -> Float.of_int v > 0.98 *. before) after);
-  (* a resonant cutoff swept 12000 cents at 110 Hz stays near the
-     resonance's own gain: 15 dB over the DC gain's -15 dB *)
-  let swept q =
-    let gm =
-      device_of
-        (single
-           ~igens:[ (S.gen_filter_fc, 7500); (S.gen_filter_q, q); (S.gen_mod_lfo_to_fc, 12000);
-                    (S.gen_mod_lfo_freq, 4500) ]
-           ())
-    in
-    on gm 60;
-    on gm 72;
-    peak (mono (render gm (seconds 0.5)))
-  in
-  let full = Float.of_int level *. 2. /. headroom in
-  check "a swept resonance 300 stays bounded" (Float.of_int (swept 300) < 2. *. full);
-  check "a swept resonance 960 stays bounded" (Float.of_int (swept 960) < 8. *. full);
-  (* the cutoff falls 6000 cents in one block: the filter rings at its new
-     cutoff, a little over the level before (1.22 times here), with no
-     burst *)
-  let gm =
-    device_of
-      (single ~igens:[ (S.gen_filter_fc, 12000); (S.gen_filter_q, 100) ]
-         ~imods:[ B.modulator cc74 S.gen_filter_fc (-6000) ] ())
-  in
-  on gm 60;
-  skip gm (seconds 0.05);
-  let before = peak (mono (render gm 2000)) in
-  cc gm 74 127;
-  let during = peak (mono (render gm 2000)) in
-  check (Printf.sprintf "a cutoff jump makes no burst (%d after %d)" during before) (2 * during <= 3 * before)
-
 let run () =
   test_pitch ();
   test_vibrato ();
   test_levels ();
   test_modulator_levels ();
   test_envelope ();
-  test_loops ();
-  test_filter ()
+  test_loops ()

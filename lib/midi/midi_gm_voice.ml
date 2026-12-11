@@ -94,8 +94,7 @@ type t = {
   mlfo : E.Lfo.t;
   vlfo : E.Lfo.t;
   filter : Midi_svf.t;
-  mutable filtered : bool;
-  mutable last_in : int;            (* the last value read from the sample *)
+  mutable filtered : bool;          (* decided at the note's start *)
   mutable amp : int;                (* Q30 *)
   mutable amp_step : int;
   mutable target : int;
@@ -109,7 +108,7 @@ let create bank ~rate =
     mods = []; sample_rate = 1; root = 0; correction = 0; first = 0; stop = 0; loop_start = 0;
     loop_end = 0; loop = No_loop; pos = 0; step = 0; pitch = 0; vol = E.Vol.create ();
     menv = E.Mod.create (); mlfo = E.Lfo.create (); vlfo = E.Lfo.create ();
-    filter = Midi_svf.create (); filtered = false; last_in = 0; amp = 0; amp_step = 0; target = 0;
+    filter = Midi_svf.create (); filtered = false; amp = 0; amp_step = 0; target = 0;
     to_right = 0; left_in_block = 0 }
 
 let active t = t.active
@@ -137,6 +136,7 @@ let set_filter t =
   let turns = E.turns_q32 ~rate:t.rate ~cents_q8:fc in
   let limit = (1 lsl 32) / 100 * nyquist_share_num in
   Midi_svf.set t.filter ~turns:(min turns limit) ~q_cb_q8:(clamp 0 (max_q_cb * q8) t.eff.(G.gen_filter_q))
+    ~glide:block
 
 let modulate t ch =
   Array.iteri (fun g v -> t.eff.(g) <- v lsl Midi_tables.frac_bits) t.gens;
@@ -154,16 +154,20 @@ let modulate t ch =
     + Midi_channel.bend_cents_q8 ch
     + Midi_channel.tuning_cents_q8 ch;
   let pan = clamp (-max_pan) max_pan (unit_of t G.gen_pan) in
-  t.to_right <- (pan + max_pan) * (1 lsl q15_bits) / pan_span;
-  let fc_moves = t.eff.(G.gen_mod_lfo_to_fc) <> 0 || t.eff.(G.gen_mod_env_to_fc) <> 0 in
-  let filtered = fc_moves || t.eff.(G.gen_filter_fc) < max_fc * q8 || t.eff.(G.gen_filter_q) > 0 in
-  (* A filter that comes in mid-note starts where the sample stands, with
-     its coefficients now, not at the next block. *)
-  if filtered && not t.filtered then begin
-    set_filter t;
-    Midi_svf.prime t.filter t.last_in
-  end;
-  t.filtered <- filtered
+  t.to_right <- (pan + max_pan) * (1 lsl q15_bits) / pan_span
+
+(* The filter runs for the whole note or not at all: a filter switched in
+   or out mid-note would jump from the sample's level to the filter's.
+   It runs when the zone shuts it or moves it, or when a controller could
+   do either later. *)
+let filter_gens = [ G.gen_filter_fc; G.gen_filter_q; G.gen_mod_lfo_to_fc; G.gen_mod_env_to_fc ]
+
+let wants_filter t =
+  t.eff.(G.gen_filter_fc) < max_fc * q8
+  || t.eff.(G.gen_filter_q) > 0
+  || t.eff.(G.gen_mod_lfo_to_fc) <> 0
+  || t.eff.(G.gen_mod_env_to_fc) <> 0
+  || List.exists (fun m -> Midi_sf2_mod.varies m && List.mem (Midi_sf2_mod.dest m) filter_gens) t.mods
 
 (* ---------- one block ---------- *)
 
@@ -272,13 +276,13 @@ let start (t : t) (st : start) ch =
   t.sample_rate <- st.sample.rate;
   t.root <- (if forced G.gen_root_key >= 0 then clamp 0 127 (forced G.gen_root_key) else st.sample.root);
   t.correction <- st.sample.correction;
-  t.filtered <- false;
-  t.last_in <- 0;
   t.amp <- 0;
   t.target <- 0;
   if place t st.sample then begin
     t.active <- true;
     modulate t ch;
+    t.filtered <- wants_filter t;
+    Midi_svf.reset t.filter;
     start_envelopes t;
     control t
   end
@@ -332,7 +336,6 @@ let move (t : t) =
 let render (t : t) ~left ~right =
   if t.active then begin
     let x = interpolate t in
-    t.last_in <- x;
     let y = if t.filtered then Midi_svf.run t.filter x else x in
     let level = (y * t.amp) asr q30_bits in
     let r = (level * t.to_right) asr q15_bits in

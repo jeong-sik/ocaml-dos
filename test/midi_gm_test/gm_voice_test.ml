@@ -274,7 +274,23 @@ let test_crowded () =
   let gm = device_of (parse_or_fail file) in
   on gm 60;
   skip gm (seconds 0.02);
-  close "a note starts the first 64 pairs in file order" (now gm) (Float.of_int Midi_gm.voices *. settled) ~rel:5e-3
+  close "a note starts the first 64 pairs in file order" (now gm) (Float.of_int Midi_gm.voices *. settled) ~rel:5e-3;
+  (* [n] preset zones of an instrument of 256 zones that do not play key
+     60, then one zone of an instrument that does: 256 of them make
+     65536 pairs, and the note stops looking before the last *)
+  let late n =
+    let file =
+      B.build samples
+        [ { B.i_global = None; i_zones = List.init 256 (fun _ -> zone ~gens:[ keys 0 0 ] 0) };
+          { B.i_global = None; i_zones = [ zone ~gens:[ loop_mode ] 0 ] } ]
+        [ { B.bank = 0; program = 0; p_global = None; p_zones = List.init n (fun _ -> zone 0) @ [ zone 1 ] } ]
+    in
+    let gm = device_of (parse_or_fail file) in
+    on gm 60;
+    Midi_gm.sounding gm
+  in
+  checki "a zone pair past 65280 still plays" (late 255) 1;
+  checki "a note looks at no more than 65536 pairs" (late (Midi_gm.pairs_per_note / 256)) 0
 
 (* ---------- through the bytes, and the same every time ---------- *)
 
