@@ -38,9 +38,10 @@ let speaker_on_answer = 0xFF
 let speaker_off_answer = 0x00
 let undocumented_answer = 0x00
 
-(* An 8-bit sample is unsigned: 80h is the DAC at rest, and the ADPCM
-   decoder's start. A DAC value is a signed 16-bit level: an 8-bit sample
-   v plays as (v - 80h) x 256, so a 16-bit sample can play as itself. *)
+(* An 8-bit sample is unsigned: 80h is an 8-bit sample at rest, and the
+   ADPCM decoder's start. A DAC value is a signed 16-bit level: an 8-bit
+   sample v plays as (v - 80h) x 256, so a 16-bit sample can play as
+   itself. [dac_rest] is the 16-bit level at rest. *)
 let u8_center = 0x80
 let u8_to_16_shift = 8
 let of_u8 v = (v - u8_center) lsl u8_to_16_shift
@@ -344,7 +345,7 @@ type t = {
   mutable speaker : bool;
   mutable test_register : int;
   mutable uart : bool;                 (* MIDI UART: 22Ch bytes are MIDI out *)
-  mutable dac_left : run;              (* what each DAC plays, 8-bit unsigned *)
+  mutable dac_left : run;              (* what each DAC plays, a signed 16-bit level *)
   mutable dac_right : run;
   mutable reference : int;             (* the ADPCM decoder's sample, 0..255 *)
   mutable row : int;                   (* the ADPCM decoder's step row *)

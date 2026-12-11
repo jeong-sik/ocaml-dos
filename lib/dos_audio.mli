@@ -90,9 +90,9 @@ val speaker : Dos_pit.t -> data:bool -> speed:int -> int -> int * int
     past the cycles asked for. *)
 
 val sb_shift : int
-(** A Sound Blaster DAC output is halved: a full swing takes half the
-    16-bit range, so the speaker and the FM chip still fit beside it. An
-    8-bit sample's step is 128. *)
+(** A Sound Blaster DAC output is halved, rounding down: a full swing
+    takes half the 16-bit range, so the speaker and the FM chip still fit
+    beside it. An 8-bit sample's step is 128. *)
 
 val sb_level : int -> int
 (** The level of a signed 16-bit DAC output ({!Dos_sb.output_at}). The DSP

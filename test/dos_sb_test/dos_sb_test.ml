@@ -713,6 +713,8 @@ let test_adpcm_decode () =
   ignore (read_answers r);
   check_list "74h after a reset: from 80h, row 0"
     (decoded ~r ~code:0x74 ~per_byte:2 [ 0x70 ]) [ 135; 136 ];
+  check_list "74h at power-on: from 80h, row 0"
+    (decoded ~code:0x74 ~per_byte:2 [ 0x70 ]) [ 135; 136 ];
   (* 2.6-bit: the third code of a byte is bits 1-0 as sign and high
      magnitude bit, the low bit 0 (01b plays as 010b, +10 in row 2); 6Ch
      climbs to the fifth row, where magnitude 0 moves by 8 *)

@@ -168,6 +168,7 @@ let load r bytes = List.iteri (fun i b -> Bytes.set_uint8 r.mem (data_at + i) b)
 (* The left and right DAC values, 0..255, at the rig's cycle. *)
 let sides r =
   let l, rr, _ = Dos_sb.output_at r.sb r.now in
+  check "an 8-bit sample plays at 256 times its step" (l land 0xFF = 0 && rr land 0xFF = 0);
   ((l asr 8) + 0x80, (rr asr 8) + 0x80)
 
 (* Plays [bytes] as one block of [code] ([per_byte] samples a byte): the

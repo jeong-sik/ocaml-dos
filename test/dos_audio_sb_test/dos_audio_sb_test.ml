@@ -98,6 +98,13 @@ let plateaus s ~levels =
 
 let level b = Dos_audio.sb_level ((b - 0x80) lsl 8)
 
+(* The renderer adds half the DAC's 16-bit level: an 8-bit step is 128,
+   the level of every SB 2.0 sample before the DAC went to 16 bits. *)
+let test_level () =
+  checki "an 8-bit step" (level 0x81) 128;
+  checki "the 8-bit top" (level 0xFF) 16256;
+  checki "the 8-bit bottom" (level 0x00) (-16384)
+
 let test_direct () =
   let m, s = play direct in
   check "direct: ends" (Dos_machine.exited m);
@@ -198,6 +205,7 @@ let test_split () =
     [ ("direct", direct); ("dma", dma ~speaker:true ()); ("adpcm", adpcm) ]
 
 let () =
+  test_level ();
   test_direct ();
   test_dma ();
   test_adpcm ();
