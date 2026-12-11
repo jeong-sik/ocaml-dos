@@ -103,8 +103,7 @@ let key_bit = 0x20
 let bank = Dos_opl.bank
 let reg_pairs = 0x104
 let pairs_mask = 0x3F     (* 104h bits 0-5 *)
-let reg_new = 0x105
-let new_bit = 0x01        (* 105h bit 0 *)
+let reg_new = Dos_opl.new_register
 let left_bit = 0x10
 let right_bit = 0x20
 let opl2_wave_mask = 3
@@ -265,7 +264,7 @@ let drums_written t =
   for i = bass_drum to tom_cymbal do follow_channel t i done
 
 let load_globals t =
-  t.opl3_mode <- t.opl3 && reg t reg_new land new_bit <> 0;
+  t.opl3_mode <- Dos_opl.opl3_mode t.regs;
   t.pairs <- (if t.opl3 then reg t reg_pairs land pairs_mask else 0);
   t.waves <- t.opl3 || reg t reg_test land waves_bit <> 0;
   t.nts <- reg t reg_note_sel land nts_bit <> 0;

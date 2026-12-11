@@ -40,7 +40,12 @@
     microphone, 0Ch input, 0Eh stereo switch and output filter, 22h
     master, 26h FM, 28h CD, 2Eh line. A register reads back what it
     keeps of a write, with bits 4 and 0 of the volumes and 0Eh reading 1;
-    00h reads 00h, an index with no register 0Ah, as DOSBox reads them.
+    00h reads 00h, as DOSBox reads them. An index with no CT1345 register
+    reads 0Ah, as DOSBox answers such indices. That includes 02h, 06h and
+    08h, the SB 2.0 mixer's registers, which DOSBox does answer on an SB
+    Pro.
+    The filter bits (0Ch, 0Eh bit 5) are kept and read back but do not
+    filter the sound.
     Reset and power-on put voice, master, FM and CD at full volume and
     the rest at 0. A DSP reset leaves the mixer alone. With 0Eh bit 1 set,
     the 8-bit DMA bytes alternate between the DACs, the first after a

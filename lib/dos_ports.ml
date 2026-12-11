@@ -105,7 +105,8 @@ type t = {
   cmos : Dos_cmos.t;  (** 포트 70h·71h *)
   (* OPL2·OPL3 — 타이머 둘, 상태 포트, 음색 레지스터 *)
   mutable opl_reg : int;
-  (** 388h 로 고른 레지스터. OPL3 는 38Ah 로 고르면 9비트다(100h-1F5h) *)
+  (** 388h·38Ah 로 고른 레지스터. OPL3 모드에서 38Ah 로 고르면, 그리고 105h 는
+      늘 둘째 뱅크다(100h-1F5h) *)
   mutable opl_t1_count : int;           (** 레지스터 02h *)
   mutable opl_t2_count : int;           (** 레지스터 03h *)
   mutable opl_t1_at : int option;       (** 다음 넘침 사이클. None 이면 멈춤 *)
@@ -424,14 +425,9 @@ let opl_write t v =
    reveal that in compatibility mode, upper bit is masked except for
    register 0x105" 다. 그래서 OPL2 처럼 쓰는 프로그램은 38Ah 로도 첫
    뱅크를 쓴다. *)
-let opl3_new_reg = 0x105
-let opl3_new_bit = 0x01
-
 let opl_select_high t v =
   let reg = Dos_opl.bank lor v in
-  t.opl_reg <-
-    (if reg = opl3_new_reg || Dos_opl.register t.opl opl3_new_reg land opl3_new_bit <> 0 then reg
-     else v)
+  t.opl_reg <- (if reg = Dos_opl.new_register || Dos_opl.opl3_mode t.opl then reg else v)
 
 let set_now t n = t.now <- n
 let palette t = t.pal

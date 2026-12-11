@@ -14,6 +14,9 @@ let create ?(chip = Opl2) () = { chip; regs = Bytes.make (banks chip * bank) '\0
 
 let chip t = t.chip
 
+let new_register = 0x105
+let new_bit = 0x01
+
 (* 000h-0F5h, and 100h-1F5h on an OPL3: the byte at [reg] *)
 let slot t reg =
   let b = reg / bank and r = reg mod bank in
@@ -22,6 +25,9 @@ let slot t reg =
 let write t reg v = Option.iter (fun i -> Bytes.set_uint8 t.regs i (v land 0xFF)) (slot t reg)
 
 let register t reg = match slot t reg with Some i -> Bytes.get_uint8 t.regs i | None -> 0
+
+let opl3_mode t =
+  match t.chip with Opl2 -> false | Opl3 -> register t new_register land new_bit <> 0
 
 module C = Dos_snap_codec
 

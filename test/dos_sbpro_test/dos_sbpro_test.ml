@@ -140,7 +140,10 @@ let test_gains () =
   Dos_sb.on_output r.sb (fun at -> told := at :: !told);
   r.now <- r.now + 100;
   mixer_out r 0x04 0x00;
-  check "a volume write tells the listener first" (!told = [ r.now ])
+  check "a volume write tells the listener first" (!told = [ r.now ]);
+  r.now <- r.now + 100;
+  mixer_out r 0x00 0x00;
+  check "so does a mixer reset" (List.hd !told = r.now)
 
 (* ---------- stereo ---------- *)
 
@@ -464,18 +467,20 @@ let dma ?(prefix = "") data =
   ^ String.concat "" (List.map byte data)
 
 (* The program's sound: one array of levels for mono, left and right for
-   stereo. *)
-let play_machine ?(channels = Dos_audio.Mono) ~model code =
+   stereo. With [every], the host takes samples every that many steps. *)
+let play_machine ?(channels = Dos_audio.Mono) ?(every = 0) ~model code =
   let m = Dos_machine.create ~sound_blaster:model () in
   Dos_machine.load_com m code;
   Dos_machine.start_audio ~channels m ~rate;
   let buf = Buffer.create 65536 in
+  let take () = Option.iter (Buffer.add_bytes buf) (Dos_machine.take_audio m) in
   let n = ref 0 in
   while (not (Dos_machine.exited m)) && !n < budget do
     ignore (Dos_machine.step m);
-    incr n
+    incr n;
+    if every > 0 && !n mod every = 0 then take ()
   done;
-  Option.iter (Buffer.add_bytes buf) (Dos_machine.take_audio m);
+  take ();
   check "the program ends" (Dos_machine.exited m);
   let b = Buffer.to_bytes buf in
   Array.init (Bytes.length b / 2) (fun i -> Bytes.get_int16_le b (2 * i))
@@ -551,6 +556,53 @@ let test_fm_volume () =
   let l, r = split (play_machine ~channels:Dos_audio.Stereo ~model:Dos_sb.Sb_pro2 (fm_tone 0xE0)) in
   at_step0 "FM 0 right" ~quiet:r ~loud:l
 
+let opl3 r v = out_dx 0x38A r ^ out_dx 0x38B v
+
+(* OPL3 mode on, then a tone on channel 9 (the second bank's channel 0)
+   sent to output A only (1C0h bit 4), written through 38Ah and 38Bh. *)
+let bank1_writes =
+  opl3 0x05 0x01
+  ^ opl3 0x20 0x01 ^ opl3 0x40 0x10 ^ opl3 0x60 0xF0 ^ opl3 0x80 0x77
+  ^ opl3 0x23 0x01 ^ opl3 0x43 0x00 ^ opl3 0x63 0xF0 ^ opl3 0x83 0x77
+  ^ opl3 0xC0 0x10 ^ opl3 0xA0 0x98 ^ opl3 0xB0 0x31
+
+let bank1_tone = bank1_writes ^ wait 3000 ^ opl3 0xB0 0x11 ^ wait 3000 ^ quit
+
+let test_bank1_sound () =
+  let whole = play_machine ~channels:Dos_audio.Stereo ~model:Dos_sb.Sb_pro2 bank1_tone in
+  let l, r = split whole in
+  check "channel 9 on A sounds on the left" (Array.exists (fun v -> abs v > 1000) l);
+  check "and not on the right" (Array.for_all (( = ) 0) r);
+  check "the same samples however often the host takes them"
+    (whole = play_machine ~channels:Dos_audio.Stereo ~every:7 ~model:Dos_sb.Sb_pro2 bank1_tone)
+
+(* The machine with sound on and off, saved at the same steps: the mixer,
+   a stereo DMA block, OPL3 writes to both banks. *)
+let test_snapshot_sound_off () =
+  let code =
+    dma ~prefix:(mixer 0x0E stereo ^ mixer 0x04 0xA4 ^ bank1_writes ^ opl 0x20 0x01)
+      [ 0xC0; 0x40; 0xE0; 0x20; 0x10 ]
+  in
+  let machine () =
+    let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb_pro2 () in
+    Dos_machine.load_com m code;
+    m
+  in
+  let on = machine () and off = machine () in
+  Dos_machine.start_audio ~channels:Dos_audio.Stereo on ~rate;
+  let steps = ref 0 in
+  List.iter
+    (fun at ->
+      while !steps < at do
+        ignore (Dos_machine.step on);
+        ignore (Dos_machine.step off);
+        incr steps
+      done;
+      check (Printf.sprintf "sound so far at step %d" at) (Option.is_some (Dos_machine.take_audio on));
+      check (Printf.sprintf "the same snapshot with sound on and off at step %d" at)
+        (save_exn on = save_exn off))
+    [ 40; 120; 160; 200; 240; 280; 400; 1500; 4000 ]
+
 let () =
   test_version ();
   test_mixer ();
@@ -567,6 +619,8 @@ let () =
   test_stereo_machine ();
   test_voice_volume ();
   test_fm_volume ();
+  test_bank1_sound ();
+  test_snapshot_sound_off ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;
     exit 1

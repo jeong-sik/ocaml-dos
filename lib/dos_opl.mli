@@ -42,6 +42,12 @@ val write : t -> int -> int -> unit
 val register : t -> int -> int
 (** The value last written; 0 for a [reg] {!write} drops. *)
 
+val new_register : int
+(** 105h: bit 0 (NEW) turns OPL3 mode on. *)
+
+val opl3_mode : t -> bool
+(** An OPL3 with 105h bit 0 set. Always [false] on an OPL2. *)
+
 val write_state : Dos_snap_codec.writer -> t -> unit
 (** The first bank, as an OPL2's snapshot has always carried it, then on
     an OPL3 the second bank (RFC 0008). The chip is not written: the

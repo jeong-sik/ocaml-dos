@@ -220,8 +220,10 @@ let version = function Sb2 -> (0x02, 0x01) | Sb_pro2 -> (0x03, 0x02)
 let mixer_index_port = 0x224
 let mixer_data_port = 0x225
 
-(* The registers of the Creative Hardware Programming Guide's Figure 4-2,
-   in the order a snapshot writes them. *)
+(* The registers of the Creative Hardware Programming Guide's Figure 4-2.
+   [mixer_regs] is the order a snapshot writes them in; [mixer_slot] is
+   where each is kept. Every use goes through [mixer_slot], so the two
+   need not agree. *)
 type mixer_reg = Voice | Mic | Input | Output | Master | Fm | Cd | Line
 
 let mixer_regs = [| Voice; Mic; Input; Output; Master; Fm; Cd; Line |]
@@ -250,10 +252,12 @@ let mixer_unknown_read = 0x0A
 
 (* A stereo volume holds the left step in bits 7-5 and the right in bits
    3-1. 0Eh holds the stereo switch (bit 1) and the output filter's off
-   switch (bit 5). *)
+   switch (bit 5). The filters are kept and read back; they do not change
+   the sound. *)
 let volume_bits = 0xEE
 let stereo_bit = 0x02
-let output_bits = stereo_bit lor 0x20
+let output_filter_off_bit = 0x20
+let output_bits = stereo_bit lor output_filter_off_bit
 let mic_bits = 0x06
 let all_bits = 0xFF
 
@@ -308,8 +312,12 @@ type pro = {
 
 type card = Sb2_dsp | Sb_pro2_dsp of pro
 
+let reset_mixer p = Array.iter (fun reg -> p.regs.(mixer_slot reg) <- reset_value reg) mixer_regs
+
 let new_pro () =
-  { index = 0; regs = Array.map reset_value mixer_regs; next_side = Right; fresh = true }
+  let p = { index = 0; regs = Array.make (Array.length mixer_regs) 0; next_side = Right; fresh = true } in
+  reset_mixer p;
+  p
 
 let stereo p = p.regs.(mixer_slot Output) land stereo_bit <> 0
 
@@ -544,8 +552,6 @@ let reset_write t ~hz ~now v =
   | Held, false -> t.reset <- Releasing (now + cycles_of_us ~hz reset_delay_us)
   | Held, true | (Running | Releasing _), false -> ()
 
-let reset_mixer p = Array.iteri (fun i reg -> p.regs.(i) <- reset_value reg) mixer_regs
-
 (* A volume or the stereo switch changes what the DACs and the FM chip
    sound like from [now] on. *)
 let mixer_write t p ~now v =
@@ -779,8 +785,13 @@ let playback_tag = C.range 0 2
 
 let side_r = C.range 0 1
 let side_index = function Right -> 0 | Left -> 1
-let side_of_index = function 0 -> Right | _ -> Left
-let row_r = C.range 0 (adpcm2.rows - 1)
+
+let side_of_index = function
+  | 0 -> Right
+  | 1 -> Left
+  | n -> C.fail (Printf.sprintf "SB stereo side %d" n)
+
+let row_r = C.range 0 (List.fold_left (fun m k -> max m (k.rows - 1)) 0 [ adpcm4; adpcm26; adpcm2 ])
 
 (* After the SB 2.0 record: the mixer, the stereo side, the first-byte
    mark, and the ADPCM decoder with the reference marks of the playing
@@ -788,7 +799,7 @@ let row_r = C.range 0 (adpcm2.rows - 1)
    these bytes are the same either way. *)
 let put_pro w { index; regs; next_side; fresh } ~reference ~row playback =
   C.put_u8 w ~what:"SB mixer index" C.byte index;
-  Array.iter (C.put_u8 w ~what:"SB mixer register" C.byte) regs;
+  Array.iter (fun reg -> C.put_u8 w ~what:"SB mixer register" C.byte regs.(mixer_slot reg)) mixer_regs;
   C.put_u8 w ~what:"SB stereo side" side_r (side_index next_side);
   C.put_bool w fresh;
   C.put_u8 w ~what:"SB ADPCM reference" C.byte reference;
@@ -801,11 +812,11 @@ let put_pro w { index; regs; next_side; fresh } ~reference ~row playback =
 
 let read_pro r t p =
   p.index <- C.get_u8 r ~what:"SB mixer index" C.byte;
-  Array.iteri
-    (fun i reg ->
+  Array.iter
+    (fun reg ->
       let v = C.get_u8 r ~what:"SB mixer register" C.byte in
       if v land lnot (kept reg) <> 0 then C.fail "SB mixer register holds bits it does not keep";
-      p.regs.(i) <- v)
+      p.regs.(mixer_slot reg) <- v)
     mixer_regs;
   p.next_side <- side_of_index (C.get_u8 r ~what:"SB stereo side" side_r);
   p.fresh <- C.get_bool r;

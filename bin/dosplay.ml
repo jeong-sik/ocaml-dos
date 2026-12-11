@@ -226,7 +226,7 @@ let () =
       ("--cpu-mhz", Arg.Float (fun f -> cpu_mhz := Some f),
        "MHZ  CPU 속도(8086 사이클 기준, 기본 4.77). PIT 정수배로 맞춘다. --state 로 되살린 기계는 저장된 속도를 쓴다");
       ("--no-sound-blaster", Arg.Clear sound_blaster,
-       "  Sound Blaster 2.0(220h, IRQ 7, DMA 1)을 빼고 연다. 기본은 꽂는다. 게임 설정이 \
+       "  Sound Blaster(220h, IRQ 7, DMA 1)를 빼고 연다. 기본은 SB 2.0 을 꽂는다. 게임 설정이 \
         Sound Blaster 인 게임은 카드가 없으면 DSP 를 기다리며 멈춘다. --state 로 이어 할 때는 \
         상태 파일의 기계를 쓴다");
       ("--sb-model",

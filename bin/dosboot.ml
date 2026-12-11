@@ -218,7 +218,7 @@ let () =
       ("--cpu-mhz", Arg.Float (fun f -> cpu_mhz := Some f),
        "MHZ  CPU 속도(8086 사이클 기준, 기본 4.77). PIT 정수배로 맞춘다");
       ("--sound-blaster", Arg.Set sound_blaster,
-       "  Sound Blaster 2.0 을 꽂는다(220h, IRQ 7, DMA 1)");
+       "  Sound Blaster 2.0 을 꽂는다(220h, IRQ 7, DMA 1). 다른 모델은 --sb-model 로 고른다");
       ("--sb-model",
        Arg.Symbol
          ( List.map fst Dos_sb.model_names,

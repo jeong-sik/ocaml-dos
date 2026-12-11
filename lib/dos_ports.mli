@@ -167,4 +167,7 @@ val write_state : Dos_snap_codec.writer -> t -> unit
 
 val read_state : Dos_snap_codec.reader -> t -> unit
 (** Overwrites [t] with what {!write_state} wrote. Raises
-    [Dos_snap_codec.Invalid] on a value out of range. *)
+    [Dos_snap_codec.Invalid] on a value out of range. [t] has no sound
+    ({!start_audio} not called), as {!Dos_snapshot.restore} makes it: the
+    Sound Blaster and the FM register file are replaced by the saved
+    model's, and a running synthesizer would keep the old ones. *)
