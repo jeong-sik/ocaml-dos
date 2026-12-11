@@ -117,7 +117,8 @@ let envelope_case ~attack ~r ~lo =
   in
   (rate, writes)
 
-let env s = S.envelope s ~channel:0 S.Modulator
+(* -1 for no channel fails every check that reads it *)
+let env s = Option.value ~default:(-1) (S.envelope s ~channel:0 S.Modulator)
 
 let count_until s f limit =
   let n = ref 0 in
@@ -167,7 +168,10 @@ let test_envelope_times () =
   let _, writes = envelope_case ~attack:true ~r:0 ~lo:0 in
   let s, _ = synth writes in
   ignore (run s 10000);
-  checki "attack rate 0 stays silent" (env s) 511
+  checki "attack rate 0 stays silent" (env s) 511;
+  check "no channel 9" (S.envelope s ~channel:9 S.Carrier = None);
+  check "no channel -1" (S.envelope s ~channel:(-1) S.Modulator = None);
+  check "channel 8's envelope" (S.envelope s ~channel:8 S.Carrier = Some 511)
 
 (* NOTE SEL (08h bit 6) moves the split of rate key scaling from F-number
    bit 9 to bit 8, the reverse of the manual's figure (3-1-3) and as the

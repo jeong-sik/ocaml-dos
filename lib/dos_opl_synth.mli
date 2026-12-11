@@ -64,6 +64,7 @@ type operator = Modulator | Carrier
 (** The two operators of a channel: the first, at the channel's register
     offset (00h-02h, 08h-0Ah, 10h-12h), and the second, three further. *)
 
-val envelope : t -> channel:int -> operator -> int
+val envelope : t -> channel:int -> operator -> int option
 (** The envelope of the operator, in steps of 0.1875 dB: 0 is full volume,
-    511 silent. Without total level, key scaling or tremolo. *)
+    511 silent. Without total level, key scaling or tremolo. [None] when
+    [channel] is not 0-8. *)

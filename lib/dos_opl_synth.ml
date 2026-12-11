@@ -459,7 +459,9 @@ let output t = t.output
 let clipped t = t.clipped
 
 let envelope t ~channel which =
-  let ch = t.ch.(channel) in
-  match which with
-  | Modulator -> ch.m.env
-  | Carrier -> ch.c.env
+  if channel < 0 || channel >= channel_count then None
+  else
+    let ch = t.ch.(channel) in
+    match which with
+    | Modulator -> Some ch.m.env
+    | Carrier -> Some ch.c.env
