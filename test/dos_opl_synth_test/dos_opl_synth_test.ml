@@ -90,6 +90,64 @@ let test_frequency () =
     [ (0x244, 4, 2); (0x16B, 2, 2); (0x2AE, 5, 2); (0x3FF, 7, 2); (0x100, 0, 2); (0x244, 4, 4);
       (0x244, 4, 1); (0x244, 4, 30) ]
 
+(* ---------- tremolo and vibrato ---------- *)
+
+(* One operator with 20h bits 7 (tremolo) and 6 (vibrato) as given, and
+   BDh's depth bits. The LFOs run from sample 0. *)
+let lfo_tone ~mode ~depth ~fnum ~block =
+  one_operator ~fnum ~block () @ [ (0x20, mode lor 0x21); (0xBD, depth) ]
+
+let tremolo_bit = 0x80
+let vibrato_bit = 0x40
+let deep_am = 0x80
+let deep_vib = 0x40
+
+(* Tremolo: a triangle over 210 x 64 samples, 26 envelope steps deep
+   (4.875 dB) with BDh bit 7, 6 steps (1.125 dB) without. The level is
+   the largest sample of each 256, over two triangles. *)
+let tremolo_db ~mode ~depth =
+  let s, _ = synth (lfo_tone ~mode ~depth ~fnum:0x244 ~block:4) in
+  ignore (run s settle);
+  let a = run s (2 * 210 * 64) in
+  let peaks =
+    Array.init (Array.length a / 256) (fun w ->
+        Array.fold_left (fun m v -> max m (abs v)) 0 (Array.sub a (w * 256) 256))
+  in
+  let top = Array.fold_left max 0 peaks and bottom = Array.fold_left min max_int peaks in
+  20. *. Float.log10 (float_of_int top /. float_of_int bottom)
+
+(* Vibrato: the F-number moves by its top three bits over 8 positions of
+   1024 samples (0, 1/2, 1, 1/2 up, then down), halved again without
+   BDh bit 6. F-number 380h, block 7 (5438 Hz) moves by 3, 7, 3 (1, 3, 1
+   shallow): its zero crossings in positions 1-3 outnumber those in 5-7
+   by 2 x 5438 Hz x 3072 / 49716 x 2 x 13/3/896 (shallow 5/3/896) a
+   period. Eight periods: about 52, 20 shallow; each window's count is
+   whole, so the sums come out a few off (56 and 24). *)
+let vibrato_shift ~mode ~depth =
+  let s, _ = synth (lfo_tone ~mode ~depth ~fnum:0x380 ~block:7) in
+  let periods = 8 and period = 8192 and position = 1024 in
+  let a = run s (periods * period) in
+  let count from = crossings (Array.sub a from (3 * position)) in
+  let d = ref 0 in
+  for p = 0 to periods - 1 do
+    d := !d + count ((p * period) + position) - count ((p * period) + (5 * position))
+  done;
+  !d
+
+let test_lfo () =
+  let db = tremolo_db ~mode:tremolo_bit ~depth:deep_am in
+  check (Printf.sprintf "deep tremolo: %.2f dB, want 4.875" db) (db > 4.3 && db < 5.4);
+  let db = tremolo_db ~mode:tremolo_bit ~depth:0 in
+  check (Printf.sprintf "shallow tremolo: %.2f dB, want 1.125" db) (db > 0.8 && db < 1.5);
+  let db = tremolo_db ~mode:0 ~depth:deep_am in
+  check (Printf.sprintf "no tremolo bit: %.2f dB" db) (db < 0.2);
+  let d = vibrato_shift ~mode:vibrato_bit ~depth:deep_vib in
+  check (Printf.sprintf "deep vibrato: %d crossings up, want about 52" d) (d >= 44 && d <= 62);
+  let d = vibrato_shift ~mode:vibrato_bit ~depth:0 in
+  check (Printf.sprintf "shallow vibrato: %d crossings up, want about 20" d) (d >= 12 && d <= 28);
+  let d = vibrato_shift ~mode:0 ~depth:deep_vib in
+  check (Printf.sprintf "no vibrato bit: %d crossings up" d) (abs d <= 3)
+
 (* ---------- envelope times (Table 3-6) ---------- *)
 
 (* The manual counts at 3.6 MHz: 50000 samples a second, so a time in ms
@@ -404,6 +462,7 @@ let test_ymfm () =
 let () =
   test_tables ();
   test_frequency ();
+  test_lfo ();
   test_envelope_times ();
   test_note_select ();
   test_repeat ();
