@@ -82,8 +82,47 @@ let test_timecents () =
   check "28800 tc is refused" (refused 28800);
   check "-28800 tc is kept" (not (refused (-28800)))
 
+let test_curves () =
+  checki "concave starts at 0" (T.concave_q16 0) 0;
+  checki "concave ends at 1" (T.concave_q16 127) T.q16;
+  checki "convex starts at 0" (T.convex_q16 0) 0;
+  checki "convex ends at 1" (T.convex_q16 127) T.q16;
+  (* 960 cB on the concave curve, counted down from 127, is
+     40 log10 (v / 127) dB (8.4.1): v = 64 is 11.91 dB, 119.1 cB *)
+  let cb v = 960 * T.concave_q16 (127 - v) / T.q16 in
+  checki "velocity 64 is 119 cB" (cb 64) 119;
+  checki "velocity 1 is 841 cB" (cb 1) 841;
+  let rises f = List.for_all (fun v -> f (v + 1) > f v) (List.init 127 Fun.id) in
+  check "concave rises" (rises T.concave_q16);
+  check "convex rises" (rises T.convex_q16)
+
+let test_sine () =
+  checki "sin 0" (T.sin_q30 0) 0;
+  checki "sin a quarter" (T.sin_q30 (T.turn / 4)) T.q30;
+  checki "sin a half" (T.sin_q30 (T.turn / 2)) 0;
+  checki "sin three quarters" (T.sin_q30 (3 * T.turn / 4)) (-T.q30);
+  (* 5461 of 65536 is just under 30 degrees *)
+  let phase = T.turn / 12 in
+  let want = Float.sin (2. *. Float.pi *. Float.of_int phase /. Float.of_int T.turn) *. Float.of_int T.q30 in
+  near "sin near 30 degrees" (T.sin_q30 phase) (Float.to_int (Float.round want)) ~tol:1;
+  checki "cos 0" (T.cos_q30 0) T.q30;
+  checki "a whole turn wraps" (T.sin_q30 (T.turn + (T.turn / 4))) T.q30
+
+let test_inverse () =
+  List.iter
+    (fun cb_q8 ->
+      let g = T.gain_q30 ~cb_q8 in
+      let back = T.cb_q8_of_gain g in
+      check (Printf.sprintf "cb_q8_of_gain finds %d's gain" cb_q8) (back <= cb_q8 && T.gain_q30 ~cb_q8:back = g))
+    [ 1; 255; 256; 60 * 256; 600 * 256; 959 * 256; 1439 * 256 ];
+  checki "full gain is 0 cB" (T.cb_q8_of_gain T.q30) 0;
+  checki "no gain is the table's end" (T.cb_q8_of_gain 0) (T.silent_cb * 256)
+
 let () =
   test_margin ();
+  test_curves ();
+  test_sine ();
+  test_inverse ();
   test_ratio ();
   test_gain ();
   test_timecents ();

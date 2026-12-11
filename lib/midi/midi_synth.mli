@@ -16,6 +16,8 @@
 type device =
   | Silent
       (** No sound data: bytes are read and dropped, every sample is 0. *)
+  | General_midi of Midi_sf2.t
+      (** General MIDI from a SoundFont 2 bank ({!Midi_gm}). *)
 
 type t
 

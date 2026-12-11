@@ -19,6 +19,9 @@ val q30 : int
 val q32 : int
 (** [1 lsl 32]. *)
 
+val q16 : int
+(** [1 lsl 16]. *)
+
 val frac_bits : int
 (** 8: the fraction bits of [cents_q8] and [cb_q8]. *)
 
@@ -48,6 +51,27 @@ val samples_of_timecents : rate:int -> int -> int
     included) to 28800 (2^24 s, excluded); outside, [Invalid_argument].
     Callers clamp what comes from a file to the SoundFont 2 ranges
     (8.1.3) first. *)
+
+val cb_q8_of_gain : int -> int
+(** The smallest attenuation, in 1/256 cB, whose {!gain_q30} is at most a
+    Q30 gain: {!gain_q30}'s inverse. A gain of 1 or more is 0. *)
+
+val concave_q16 : int -> int
+(** The SoundFont 2 concave controller curve (8.2.4) at 0-127, in Q16:
+    0 at 0, 1 at 127, and [960 cB x concave_q16 (127 - v)] is
+    [40 log10 (v / 127)] dB. *)
+
+val convex_q16 : int -> int
+(** The concave curve turned end for end: [1 - concave_q16 (127 - v)]. *)
+
+val turn : int
+(** 65536: a whole turn of {!sin_q30}'s phase. *)
+
+val sin_q30 : int -> int
+(** The sine of [phase / turn] of a turn, in Q30, from a table of 2^14
+    points a quarter turn. *)
+
+val cos_q30 : int -> int
 
 val rounding_margin : unit -> float
 (** The smallest distance, over every entry of every table here, between
