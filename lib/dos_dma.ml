@@ -1,4 +1,7 @@
-(* The first 8237A, as a DOS program and a device drive it. See dos_dma.mli. *)
+(* An AT's two 8237A controllers, as a DOS program and a device drive
+   them. See dos_dma.mli. *)
+
+type controller = First | Second
 
 type channel = Channel0 | Channel1 | Channel2 | Channel3
 
@@ -28,6 +31,7 @@ type state = {
 }
 
 type t = {
+  controller : controller;
   channels : state array;
   mutable high_next : bool;  (* the byte pointer flip-flop: the next access is the high byte *)
 }
@@ -36,13 +40,16 @@ let fresh () =
   { base_address = 0; address = 0; base_count = 0; count = 0; page = 0; masked = true;
     terminal = false; auto_init = false; decrement = false; transfer = Verify }
 
-let create () = { channels = Array.init (Array.length numbered) (fun _ -> fresh ()); high_next = false }
+let create ?(controller = First) () =
+  { controller; channels = Array.init (Array.length numbered) (fun _ -> fresh ()); high_next = false }
 
 let chan t ch = t.channels.(index ch)
 
-(* Ports 00h-0Fh by their low four bits: the even ports below 8 are the
-   channels' addresses and the odd ones their counts; 08h-0Fh are the
-   controller's own registers. *)
+(* The 16 registers by number: 0-7 are the channels' addresses (even) and
+   counts (odd); 8-15 are the controller's own registers. The first
+   controller has them at ports 00h-0Fh, the second at the even ports
+   C0h-DEh (the AT wires its A1-A4 to the chip; DOSBox-staging's dma.cpp
+   answers the even ports only). *)
 type register =
   | Address of channel
   | Count of channel
@@ -57,25 +64,38 @@ type register =
 
 let controller_ports = 0x10
 let channel_registers = 8
+let second_base = 0xC0
+let second_spacing = 2
 
 let control_registers =
   [| Status_command; Request; Single_mask; Mode; Clear_flip_flop; Temporary_master_clear;
      Clear_masks; All_masks |]
 
-let register_of_port p =
-  if p < channel_registers then
-    let ch = numbered.(p lsr 1) in
-    if p land 1 = 0 then Address ch else Count ch
-  else control_registers.(p - channel_registers)
+let register_of_number n =
+  if n < channel_registers then
+    let ch = numbered.(n lsr 1) in
+    if n land 1 = 0 then Address ch else Count ch
+  else control_registers.(n - channel_registers)
 
-(* The page registers sit where the IBM AT put them. *)
-let page_channel p =
-  match p with
-  | 0x87 -> Some Channel0
-  | 0x83 -> Some Channel1
-  | 0x81 -> Some Channel2
-  | 0x82 -> Some Channel3
-  | _ -> None
+(* The register a port names on this controller. *)
+let register_number t p =
+  match t.controller with
+  | First -> if p < controller_ports then Some p else None
+  | Second ->
+    let offset = p - second_base in
+    if offset >= 0 && offset < controller_ports * second_spacing && offset mod second_spacing = 0
+    then Some (offset / second_spacing)
+    else None
+
+(* The page registers sit where the IBM AT put them: 87h, 83h, 81h, 82h
+   for channels 0-3, 8Fh, 8Bh, 89h, 8Ah for channels 4-7. *)
+let page_channel t p =
+  match t.controller, p with
+  | First, 0x87 | Second, 0x8F -> Some Channel0
+  | First, 0x83 | Second, 0x8B -> Some Channel1
+  | First, 0x81 | Second, 0x89 -> Some Channel2
+  | First, 0x82 | Second, 0x8A -> Some Channel3
+  | (First | Second), _ -> None
 
 (* Bits of the bytes written to 0Ah, 0Bh and 0Fh. *)
 let channel_bits = 0x03
@@ -118,17 +138,17 @@ let master_clear t =
   t.high_next <- false;
   Array.iter (fun c -> c.terminal <- false; c.masked <- true) t.channels
 
-let controller_in t p =
-  match register_of_port p with
+let controller_in t n =
+  match register_of_number n with
   | Address ch -> half ~high:(byte_pointer t) (chan t ch).address
   | Count ch -> half ~high:(byte_pointer t) (chan t ch).count
   | Status_command -> read_status t
   | Temporary_master_clear -> temporary_register
   | Request | Single_mask | Mode | Clear_flip_flop | Clear_masks | All_masks -> write_only_read
 
-let controller_out t p v =
+let controller_out t n v =
   let selected () = t.channels.(v land channel_bits) in
-  match register_of_port p with
+  match register_of_number n with
   | Address ch ->
     let c = chan t ch and high = byte_pointer t in
     c.base_address <- set_half ~high c.base_address v;
@@ -152,34 +172,51 @@ let controller_out t p v =
 
 let port_in t p =
   let p = p land 0xffff in
-  if p < controller_ports then Some (controller_in t p)
-  else Option.map (fun ch -> (chan t ch).page) (page_channel p)
+  match register_number t p with
+  | Some n -> Some (controller_in t n)
+  | None -> Option.map (fun ch -> (chan t ch).page) (page_channel t p)
 
 let port_out t p v =
   let p = p land 0xffff and v = v land 0xff in
-  if p < controller_ports then begin controller_out t p v; true end
-  else
-    match page_channel p with
+  match register_number t p with
+  | Some n -> controller_out t n v; true
+  | None ->
+    match page_channel t p with
     | Some ch -> (chan t ch).page <- v; true
     | None -> false
 
 type pull =
   | Masked
-  | Byte of { value : int; terminal : bool }
+  | Data of { value : int; terminal : bool }
   | No_data of { terminal : bool }
 
-(* Address and count are 16 bits. The address moves inside its 64KB page:
-   the page register does not carry. *)
+(* Address and count are 16 bits. The address moves inside its page: the
+   page register does not carry. *)
 let word_mask = 0xFFFF
+
+(* The second controller moves words. Its address counts words: the
+   address lines A1-A16 are the 16-bit address and A17-A23 the page
+   register's bits 1-7, so bit 0 of the page is not used and the address
+   moves inside a 128KB page (DOSBox-staging DmaChannel::SetPage). A word
+   is little-endian, low byte at the even address. *)
+let word_page_mask = 0xFE
+let byte_bits = 8
+
+let read_unit t ~mem c =
+  let size = Bytes.length mem in
+  match t.controller with
+  | First -> Bytes.get_uint8 mem (((c.page lsl 16) lor c.address) mod size)
+  | Second ->
+    let at = (((c.page land word_page_mask) lsl 16) lor (c.address lsl 1)) mod size in
+    Bytes.get_uint8 mem at lor (Bytes.get_uint8 mem ((at + 1) mod size) lsl byte_bits)
 
 let pull t ~mem ch =
   let c = chan t ch in
   if c.masked then Masked
   else begin
-    let physical = ((c.page lsl 16) lor c.address) mod Bytes.length mem in
     let value =
       match c.transfer with
-      | Memory_to_device -> Some (Char.code (Bytes.get mem physical))
+      | Memory_to_device -> Some (read_unit t ~mem c)
       | Verify | Device_to_memory | Illegal -> None
     in
     c.address <- (if c.decrement then c.address - 1 else c.address + 1) land word_mask;
@@ -194,7 +231,7 @@ let pull t ~mem ch =
       else c.masked <- true
     end;
     match value with
-    | Some value -> Byte { value; terminal }
+    | Some value -> Data { value; terminal }
     | None -> No_data { terminal }
   end
 
@@ -232,7 +269,9 @@ let read_channel r c =
   c.decrement <- C.get_bool r;
   c.transfer <- transfers.(get "DMA transfer" transfer_r)
 
-let write_state w { channels; high_next } =
+(* The controller's kind is the caller's: it creates the controller
+   before reading. *)
+let write_state w { controller = _; channels; high_next } =
   Array.iter (write_channel w) channels;
   C.put_bool w high_next
 

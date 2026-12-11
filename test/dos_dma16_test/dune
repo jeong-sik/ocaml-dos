@@ -1,0 +1,3 @@
+(test
+ (name dos_dma16_test)
+ (libraries dosmachine))
