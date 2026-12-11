@@ -161,8 +161,8 @@ let () =
   and glyph_max = ref 0 and glyph_rec = ref 0
   and mouse = ref "" and clock = ref "" and feed = ref "" in
   let scenario = ref [] and digests = ref [] and args = ref "" and cpu_mhz = ref None
-  and mpu401 = ref false and sound_blaster = ref false and audio_out = ref ""
-  and stereo = ref false in
+  and mpu401 = ref false and sound_blaster = ref false and sb_model = ref Dos_sb.Sb2
+  and audio_out = ref "" and stereo = ref false in
   Arg.parse
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지 실행");
       ("--exe", Arg.Set_string exe, "PATH  MZ EXE 이미지 실행");
@@ -218,7 +218,16 @@ let () =
       ("--cpu-mhz", Arg.Float (fun f -> cpu_mhz := Some f),
        "MHZ  CPU 속도(8086 사이클 기준, 기본 4.77). PIT 정수배로 맞춘다");
       ("--sound-blaster", Arg.Set sound_blaster,
-       "  Sound Blaster 2.0 을 꽂는다(220h, IRQ 7, DMA 1, 소리 없음)");
+       "  Sound Blaster 2.0 을 꽂는다(220h, IRQ 7, DMA 1)");
+      ("--sb-model",
+       Arg.Symbol
+         ( List.map fst Dos_sb.model_names,
+           fun s ->
+             Option.iter
+               (fun m -> sb_model := m; sound_blaster := true)
+               (List.assoc_opt s Dos_sb.model_names) ),
+       "  꽂을 Sound Blaster 를 고르고 꽂는다: 2 는 SB 2.0(--sound-blaster 와 같다), pro2 는 \
+        SB Pro 2(DSP 3.02, CT1345 믹서, 스테레오, OPL3)");
       ("--clock", Arg.Set_string clock,
        "Y-M-D,H:M:S  게스트가 보는 기준시각 (기본 1990-1-1,8:0:0)");
       ("--out", Arg.Set_string out, "PREFIX  PPM 덤프 접두어");
@@ -259,7 +268,7 @@ let () =
   in
   let m =
     Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401
-      ?sound_blaster:(if !sound_blaster then Some Dos_sb.Sb2 else None) ()
+      ?sound_blaster:(if !sound_blaster then Some !sb_model else None) ()
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;
