@@ -4,6 +4,8 @@
 ; differs in any byte reports a different one. lib/dune is hashed too: its
 ; flags and module list change the core as much as a source file does.
 ; lib/ must stay flat: a source in a subdirectory would not be hashed.
+; lib/midi is outside on purpose (RFC 0009): the MIDI synthesizer keeps no
+; snapshot state, and this digest tells which core a snapshot restores.
 
 (library
  (name dos_core_identity)

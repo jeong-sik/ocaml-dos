@@ -47,11 +47,18 @@ let test_rpn () =
   rpn c 2;
   C.control c 6 66;
   checki "coarse tuning +2 semitones" (C.tuning_cents_q8 c) (200 * 256);
+  C.control c 38 50;
+  checki "CC38 does nothing to coarse tuning" (C.tuning_cents_q8 c) (200 * 256);
   rpn c 1;
   C.control c 6 0x60;
   C.control c 38 0;
   (* 6000h is 4096 above the centre: 50 cents *)
   checki "fine tuning +50 cents" (C.tuning_cents_q8 c) ((200 + 50) * 256);
+  C.control c 38 64;
+  (* 6040h: 4160 steps of 25/8 *)
+  checki "CC38 sets the low seven bits" (C.tuning_cents_q8 c) ((200 * 256) + ((4160 * 25) asr 3));
+  C.control c 6 0x40;
+  checki "CC6 keeps the low seven bits" (C.tuning_cents_q8 c) ((200 * 256) + ((64 * 25) asr 3));
   rpn c 0x3FFF;
   C.control c 6 1;
   checki "the null RPN takes nothing" (C.bend_range_cents c) 1250;
@@ -59,7 +66,14 @@ let test_rpn () =
   C.control c 99 0;
   C.control c 98 0;
   C.control c 6 3;
-  checki "NRPN data is dropped" (C.bend_range_cents c) 1250
+  checki "NRPN data is dropped" (C.bend_range_cents c) 1250;
+  rpn c 0;
+  C.control c 98 0;
+  C.control c 6 3;
+  checki "CC98 alone selects NRPN" (C.bend_range_cents c) 1250;
+  rpn c 0;
+  C.control c 6 5;
+  checki "CC6 alone keeps the cents" (C.bend_range_cents c) 550
 
 let test_reset () =
   let c = C.create () in
@@ -68,6 +82,9 @@ let test_reset () =
   C.control c 1 90;
   C.control c 11 40;
   C.control c 64 127;
+  C.control c 65 127;
+  C.control c 66 127;
+  C.control c 67 127;
   C.set_pressure c 50;
   C.set_key_pressure c ~key:60 20;
   C.set_bend c 0;
@@ -78,6 +95,11 @@ let test_reset () =
   checki "modulation reset" (C.controller c 1) 0;
   checki "expression reset" (C.controller c 11) 127;
   checki "sustain reset" (C.controller c 64) 0;
+  checki "portamento reset" (C.controller c 65) 0;
+  checki "sostenuto reset" (C.controller c 66) 0;
+  checki "soft pedal reset" (C.controller c 67) 0;
+  checki "RPN select reset (MSB)" (C.controller c 101) 127;
+  checki "RPN select reset (LSB)" (C.controller c 100) 127;
   checki "pressure reset" (C.pressure c) 0;
   checki "key pressure reset" (C.key_pressure c ~key:60) 0;
   checki "bend reset" (C.bend c) 8192;

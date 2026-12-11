@@ -24,9 +24,14 @@ val frac_bits : int
 
 val ratio_q32 : cents_q8:int -> int
 (** 2^(cents / 1200) in Q32, for an offset of [cents_q8 / 256] cents.
-    Between two whole cents the ratio is interpolated linearly, an error
-    below 1e-7 of the value. Raises [Invalid_argument] past 24 octaves up
-    or down: no synthesizer here asks for that. *)
+    Between two whole cents the ratio is interpolated linearly. From 8
+    octaves down to 24 up the error is below 1e-7 of the value; further
+    down the Q32 grid leaves an error of one unit, 2^-32, which is 1e-7 of
+    the value 9 octaves down and 4e-3 of it 24 octaves down.
+
+    The offset must lie from 24 octaves down (included) to 24 up
+    (excluded); outside, [Invalid_argument]. Callers clamp what comes from
+    a file or a modulator to a narrower range first. *)
 
 val gain_q30 : cb_q8:int -> int
 (** 10^(-cB / 200) in Q30 for an attenuation of [cb_q8 / 256] centibels,
@@ -39,8 +44,10 @@ val silent_cb : int
 
 val samples_of_timecents : rate:int -> int -> int
 (** [rate] x 2^(tc / 1200) rounded: the length of a time of [tc] timecents
-    at [rate] samples a second. Raises [Invalid_argument] past 2^24
-    seconds or below 2^-24. *)
+    at [rate] samples a second. [tc] must lie from -28800 (2^-24 s,
+    included) to 28800 (2^24 s, excluded); outside, [Invalid_argument].
+    Callers clamp what comes from a file to the SoundFont 2 ranges
+    (8.1.3) first. *)
 
 val rounding_margin : unit -> float
 (** The smallest distance, over every entry of every table here, between

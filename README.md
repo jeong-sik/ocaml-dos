@@ -829,6 +829,7 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
 | `Dos_opl_tables` | OPL2 의 고정 수 — 로그 사인·지수 표, 배수, 키 스케일 레벨, 엔벨로프 속도 |
+| `Midi_parser` 외 (`midi/`) | MIDI 합성기(RFC 0009, `ocaml-dos.midi_synth`) — 바이트를 메시지로(`Midi_parser`), GM 채널 상태(`Midi_channel`), 정수 표(`Midi_tables`), 기기를 고르는 얼굴(`Midi_synth`). 기계에 기대지 않고 스냅숏에 들지 않는다 |
 | `Dos_kbc` | 8042 키보드 컨트롤러 — make·break 바이트를 언제 0x60 에 올리는가, 컨트롤러·키보드 명령의 답 |
 | `Dos_keymap` | BIOS 키 워드 ↔ 키·수식키 표 |
 | `Dos_video` | 비디오 어댑터 — 모드, 평면 메모리, 그래픽 컨트롤러, 시퀀서, CRTC |

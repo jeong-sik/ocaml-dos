@@ -3,9 +3,9 @@
     set through data entry. Voices read these; this module makes no sound.
 
     {b Power-on} (and {!create}): program 0, bank 0, volume (CC7) 100, pan
-    (CC10) 64, expression (CC11) 127, every other controller 0, pitch bend
-    at the centre, bend range 2 semitones (GM Level 1), no tuning, no RPN
-    selected.
+    (CC10) 64, expression (CC11) 127, the RPN select (CC101, CC100) 127
+    so that no parameter is selected, every other controller 0, pitch
+    bend at the centre, bend range 2 semitones (GM Level 1), no tuning.
 
     {b Bank select.} CC0 sets the bank; it takes effect at the next program
     change, as the MIDI specification asks. CC32 is kept but not used: a
@@ -14,13 +14,16 @@
     {b Data entry} (CC6 coarse, CC38 fine) goes to the parameter selected
     by CC101/CC100 (RPN) or CC99/CC98 (NRPN). RPN 0 is the bend range (CC6
     semitones, CC38 cents), RPN 1 the fine tuning (14 bits, 8192 = 0, one
-    step 100/8192 cent), RPN 2 the coarse tuning (CC6 - 64 semitones). RPN
-    7F7Fh selects nothing. NRPN data entry is dropped: General MIDI has no
-    NRPN.
+    step 100/8192 cent), RPN 2 the coarse tuning (CC6 - 64 semitones;
+    CC38 is dropped). Each data byte sets its own half: CC6 alone keeps
+    the cents of RPN 0 and the low seven bits of RPN 1 from before. RPN
+    7F7Fh selects nothing. CC99 or CC98 selects NRPN, whose data entry is
+    dropped: General MIDI has no NRPN.
 
     {b Reset all controllers} (CC121, MMA RP-015): modulation, sustain and
     the other pedals (CC64-67), channel and key pressure to 0, expression
-    to 127, pitch bend to the centre, no parameter selected. Program, bank,
+    to 127, pitch bend to the centre, the RPN select to 127 (nothing
+    selected). Program, bank,
     volume, pan, bend range and tuning stay. *)
 
 type t

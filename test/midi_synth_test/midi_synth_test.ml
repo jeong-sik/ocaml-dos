@@ -25,7 +25,18 @@ let test_silent () =
   check "silent" (!loud = 0);
   check "nothing clipped" (S.clipped s = 0);
   check "a zero rate is refused"
-    (match S.create ~rate:0 S.Silent with exception Invalid_argument _ -> true | _ -> false)
+    (match S.create ~rate:0 S.Silent with exception Invalid_argument _ -> true | _ -> false);
+  (* the bytes reach the parser: a cut-off and an oversize message count *)
+  let s = S.create ~rate:49716 S.Silent in
+  List.iter (S.byte s) [ 0xF0; 0x41; 0x90; 60; 1 ];
+  check "a cut-off system exclusive is counted" (S.dropped_sysex s = 1);
+  S.byte s 0xF0;
+  for _ = 0 to Midi_parser.sysex_limit do
+    S.byte s 0
+  done;
+  S.byte s 0xF7;
+  check "an oversize one too" (S.dropped_sysex s = 2);
+  check "a byte past 255 is refused" (match S.byte s 256 with exception Invalid_argument _ -> true | () -> false)
 
 let () =
   test_silent ();

@@ -15,14 +15,15 @@
     not a system exclusive message in progress. FFh (system reset) is
     dropped too.
 
-    {b System exclusive} runs from F0h to F7h. Any other status byte that is
-    not real time also ends it; the message is complete and the status byte
-    then starts its own message. A message longer than {!sysex_limit} bytes
-    is dropped whole and counted ({!dropped_sysex}).
+    {b System exclusive} runs from F0h to F7h and is passed on only when
+    F7h ends it. Any other status byte that is not real time cuts it off:
+    the message is dropped and counted ({!dropped_sysex}), and the status
+    byte starts its own message. A message longer than {!sysex_limit}
+    bytes is dropped and counted too.
 
-    {b System common} messages F1h (one data byte), F2h (two), F3h (one),
-    F6h, and the undefined F4h and F5h are read and dropped, as is an F7h
-    that ends nothing. *)
+    {b System common} messages F1h-F6h and an F7h that ends nothing are
+    dropped. They cancel running status, so the data bytes of F1h-F3h
+    find nothing remembered and are dropped with them. *)
 
 type event =
   | Note_off of { channel : int; key : int; velocity : int }
@@ -35,7 +36,7 @@ type event =
   | Pitch_bend of { channel : int; value : int }
       (** 0-16383; 8192 is the centre. *)
   | Sysex of string
-      (** The bytes between F0h and its end, both excluded. *)
+      (** The bytes between F0h and F7h, both excluded. *)
 (** [channel] is 0-15 (MIDI channel 1-16); every data value is 0-127
     unless stated. *)
 
@@ -52,4 +53,5 @@ val feed : t -> int -> event option
     unless the byte is 0-255. *)
 
 val dropped_sysex : t -> int
-(** How many system exclusive messages were too long so far. *)
+(** How many system exclusive messages were dropped so far: too long, or
+    cut off before F7h. *)

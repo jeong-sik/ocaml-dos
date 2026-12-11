@@ -1,6 +1,7 @@
 (* RFC 0009 stage 2: MIDI bytes as messages. Running status, real time
-   bytes between any two bytes, system exclusive ended by F7h or by
-   another status byte, system common data swallowed, the length limit. *)
+   bytes between any two bytes, system exclusive completed by F7h and
+   dropped when another status byte cuts it off, system common messages
+   cancelling running status, the length limit. *)
 
 let failed = ref 0
 
@@ -46,21 +47,31 @@ let test_real_time () =
   same "real time inside system exclusive" [ 0xF0; 0x41; 0xF8; 0x10; 0xFF; 0xF7 ] [ P.Sysex "\x41\x10" ];
   same "system reset is dropped" [ 0xFF; 0x90; 60; 100 ] [ on 0 60 100 ]
 
+let dropped bytes =
+  let p, _ = events bytes in
+  P.dropped_sysex p
+
 let test_sysex () =
   same "F0h to F7h" [ 0xF0; 0x41; 0x10; 0x16; 0x12; 0xF7 ] [ P.Sysex "\x41\x10\x16\x12" ];
   same "empty" [ 0xF0; 0xF7 ] [ P.Sysex "" ];
-  same "ended by a channel status, which then starts its message"
-    [ 0xF0; 0x7E; 0x90; 60; 100 ] [ P.Sysex "\x7E"; on 0 60 100 ];
-  same "ended by system common" [ 0xF0; 0x01; 0xF3; 5; 0x90; 1; 1 ] [ P.Sysex "\001"; on 0 1 1 ];
+  let cut = [ 0xF0; 0x7E; 0x90; 60; 100 ] in
+  same "cut off by a channel status, which then starts its message" cut [ on 0 60 100 ];
+  check "the cut message is counted" (dropped cut = 1);
+  same "cut off by system common" [ 0xF0; 0x01; 0xF3; 5; 0x90; 1; 1 ] [ on 0 1 1 ];
   same "a lone F7h is nothing" [ 0xF7; 0x90; 60; 1 ] [ on 0 60 1 ];
-  same "F0h inside F0h ends the first" [ 0xF0; 1; 0xF0; 2; 0xF7 ] [ P.Sysex "\001"; P.Sysex "\002" ]
+  same "F0h inside F0h cuts the first" [ 0xF0; 1; 0xF0; 2; 0xF7 ] [ P.Sysex "\002" ];
+  check "and counts it" (dropped [ 0xF0; 1; 0xF0; 2; 0xF7 ] = 1)
 
+(* Data bytes after a system common message would be notes if the running
+   status survived it. *)
 let test_system_common () =
-  same "song position swallows two" [ 0xF2; 0x90; 60; 0x90; 61; 1 ] [ on 0 61 1 ];
-  same "song position's data are not notes" [ 0xF2; 1; 2; 0x90; 61; 1 ] [ on 0 61 1 ];
-  same "quarter frame swallows one" [ 0xF1; 5; 0x90; 61; 1 ] [ on 0 61 1 ];
-  same "song select swallows one" [ 0xF3; 5; 0x90; 61; 1 ] [ on 0 61 1 ];
-  same "F4h and F5h take nothing" [ 0xF4; 0xF5; 0x90; 61; 1 ] [ on 0 61 1 ]
+  same "song position cancels running status" [ 0x90; 60; 100; 0xF2; 61; 1; 62; 1 ] [ on 0 60 100 ];
+  same "quarter frame cancels running status" [ 0x90; 60; 100; 0xF1; 61; 1 ] [ on 0 60 100 ];
+  same "song select cancels running status" [ 0x90; 60; 100; 0xF3; 61; 1 ] [ on 0 60 100 ];
+  same "tune request cancels running status" [ 0x90; 60; 100; 0xF6; 61; 1 ] [ on 0 60 100 ];
+  same "F4h and F5h cancel running status" [ 0x90; 60; 100; 0xF4; 61; 1; 0xF5; 62; 1 ] [ on 0 60 100 ];
+  same "a lone F7h cancels running status" [ 0x90; 60; 100; 0xF7; 62; 100 ] [ on 0 60 100 ];
+  same "a channel status after them reads its data" [ 0xF2; 1; 2; 0x90; 61; 1 ] [ on 0 61 1 ]
 
 let test_limit () =
   let body n = List.init n (fun i -> i land 0x7F) in
@@ -71,6 +82,8 @@ let test_limit () =
   let p, got = events ((0xF0 :: body (P.sysex_limit + 1)) @ [ 0xF7; 0x90; 60; 1 ]) in
   check "one byte more drops the message whole" (got = [ on 0 60 1 ]);
   check "counted once" (P.dropped_sysex p = 1);
+  let _, got = events ((0xF0 :: body (P.sysex_limit + 1)) @ [ 0xF7; 0xF0; 5; 0xF7 ]) in
+  check "the next message after a dropped one is whole" (got = [ P.Sysex "\005" ]);
   let p = P.create () in
   check "a byte past 255 is refused"
     (match P.feed p 256 with exception Invalid_argument _ -> true | _ -> false)

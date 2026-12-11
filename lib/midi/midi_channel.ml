@@ -22,6 +22,10 @@ let bend_centre = 8192
 let fine_centre = 8192 (* RPN 1's 14-bit zero *)
 let bend_steps_log2 = 13 (* 8192 steps from the centre to either end *)
 let null_half = 0x7F
+let seven_bits = 0x7F
+let coarse_zero = 64 (* RPN 2's zero, the data byte's middle *)
+let controllers = 128
+let keys = 128
 let default_bend_semitones = 2
 let pedal_down = 64
 let cents_per_semitone = 100
@@ -51,8 +55,6 @@ type t = {
   key_press : int array;
   mutable bend : int;
   mutable selected : selected;
-  mutable rpn_hi : int;
-  mutable rpn_lo : int;
   mutable range_semitones : int;
   mutable range_cents : int;
   mutable fine : int;      (* RPN 1, 14 bits *)
@@ -72,8 +74,6 @@ let power_on t =
   Array.fill t.key_press 0 (Array.length t.key_press) 0;
   t.bend <- bend_centre;
   t.selected <- Nothing;
-  t.rpn_hi <- null_half;
-  t.rpn_lo <- null_half;
   t.range_semitones <- default_bend_semitones;
   t.range_cents <- 0;
   t.fine <- fine_centre;
@@ -81,9 +81,9 @@ let power_on t =
 
 let create () =
   let t =
-    { ctl = Array.make 128 0; program = 0; bank = 0; pressure = 0; key_press = Array.make 128 0;
-      bend = bend_centre; selected = Nothing; rpn_hi = null_half; rpn_lo = null_half;
-      range_semitones = default_bend_semitones; range_cents = 0; fine = fine_centre; coarse = 0 }
+    { ctl = Array.make controllers 0; program = 0; bank = 0; pressure = 0; key_press = Array.make keys 0;
+      bend = bend_centre; selected = Nothing; range_semitones = default_bend_semitones; range_cents = 0;
+      fine = fine_centre; coarse = 0 }
   in
   power_on t;
   t
@@ -105,20 +105,20 @@ let bend t = t.bend
 let sustained t = t.ctl.(cc_sustain) >= pedal_down
 
 let select_rpn t =
-  let n = (t.rpn_hi lsl 7) lor t.rpn_lo in
+  let n = (t.ctl.(cc_rpn) lsl 7) lor t.ctl.(cc_rpn_fine) in
   t.selected <- (if n = rpn_null then Nothing else Rpn n)
 
 let data_coarse t v =
   match t.selected with
   | Rpn n when n = rpn_bend_range -> t.range_semitones <- v
-  | Rpn n when n = rpn_fine_tuning -> t.fine <- (v lsl 7) lor (t.fine land 0x7F)
-  | Rpn n when n = rpn_coarse_tuning -> t.coarse <- v - centre
+  | Rpn n when n = rpn_fine_tuning -> t.fine <- (v lsl 7) lor (t.fine land seven_bits)
+  | Rpn n when n = rpn_coarse_tuning -> t.coarse <- v - coarse_zero
   | Rpn _ | Nrpn | Nothing -> ()
 
 let data_fine t v =
   match t.selected with
   | Rpn n when n = rpn_bend_range -> t.range_cents <- v
-  | Rpn n when n = rpn_fine_tuning -> t.fine <- (t.fine land (0x7F lsl 7)) lor v
+  | Rpn n when n = rpn_fine_tuning -> t.fine <- (t.fine land (seven_bits lsl 7)) lor v
   | Rpn _ | Nrpn | Nothing -> ()
 
 let reset_all_controllers t =
@@ -130,8 +130,6 @@ let reset_all_controllers t =
   t.pressure <- 0;
   Array.fill t.key_press 0 (Array.length t.key_press) 0;
   t.bend <- bend_centre;
-  t.rpn_hi <- null_half;
-  t.rpn_lo <- null_half;
   t.ctl.(cc_rpn) <- null_half;
   t.ctl.(cc_rpn_fine) <- null_half;
   t.selected <- Nothing
@@ -140,14 +138,7 @@ let control t c v =
   t.ctl.(c) <- v;
   if c = cc_data then data_coarse t v
   else if c = cc_data_fine then data_fine t v
-  else if c = cc_rpn then begin
-    t.rpn_hi <- v;
-    select_rpn t
-  end
-  else if c = cc_rpn_fine then begin
-    t.rpn_lo <- v;
-    select_rpn t
-  end
+  else if c = cc_rpn || c = cc_rpn_fine then select_rpn t
   else if c = cc_nrpn || c = cc_nrpn_fine then t.selected <- Nrpn
   else if c = cc_reset_all then reset_all_controllers t
 

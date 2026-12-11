@@ -16,9 +16,10 @@ let first_status = 0x80
 let first_system = 0xF0
 let first_real_time = 0xF8
 let sysex_start = 0xF0
-let quarter_frame = 0xF1
-let song_position = 0xF2
-let song_select = 0xF3
+let sysex_end = 0xF7
+let channel_mask = 0x0F
+let kind_shift = 4
+let sysex_capacity = 256 (* bytes kept ready; a longer message grows the buffer *)
 
 (* MIDI 1.0: a note on of velocity 0 is a note off of velocity 40h. *)
 let implied_off_velocity = 0x40
@@ -34,14 +35,15 @@ type kind =
 
 (* The high nibble of a channel status byte, 8-E. *)
 let kind_of_status s =
-  match s lsr 4 with
+  match s lsr kind_shift with
   | 0x8 -> Off
   | 0x9 -> On
   | 0xA -> Key_press
   | 0xB -> Controller
   | 0xC -> Program_change
   | 0xD -> Chan_press
-  | _ -> Bend
+  | 0xE -> Bend
+  | _ -> invalid_arg "Midi_parser: not a channel status byte"
 
 let two_data_bytes = function
   | Off | On | Key_press | Controller | Bend -> true
@@ -52,7 +54,6 @@ type status = { kind : kind; channel : int }
 type state =
   | Ready                            (* the next data byte starts a message *)
   | Second of status * int           (* the first data byte has come *)
-  | Common of int                    (* data bytes of a system common left *)
   | Exclusive                        (* inside F0h ... *)
   | Too_long                         (* inside an F0h message past the limit *)
 
@@ -63,7 +64,7 @@ type t = {
   mutable dropped : int;
 }
 
-let create () = { running = None; state = Ready; sysex = Buffer.create 256; dropped = 0 }
+let create () = { running = None; state = Ready; sysex = Buffer.create sysex_capacity; dropped = 0 }
 
 let dropped_sysex t = t.dropped
 
@@ -79,29 +80,32 @@ let message { kind; channel } d1 d2 =
   | Chan_press -> Channel_pressure { channel; pressure = d1 }
   | Bend -> Pitch_bend { channel; value = d1 lor (d2 lsl 7) }
 
-(* A status byte that is not real time ends a system exclusive message. *)
-let end_exclusive t =
+(* A status byte that is not real time ends a system exclusive message:
+   F7h completes it, any other cuts it off and it is dropped. *)
+let end_exclusive t b =
   match t.state with
   | Exclusive ->
     let s = Buffer.contents t.sysex in
-    Buffer.clear t.sysex;
-    Some (Sysex s)
-  | Too_long | Ready | Second _ | Common _ -> None
+    Buffer.reset t.sysex;
+    if b = sysex_end then Some (Sysex s)
+    else begin
+      t.dropped <- t.dropped + 1;
+      None
+    end
+  | Too_long | Ready | Second _ -> None
 
 let status_byte t b =
-  let ended = end_exclusive t in
+  let ended = end_exclusive t b in
   if b < first_system then begin
-    t.running <- Some { kind = kind_of_status b; channel = b land 0xF };
+    t.running <- Some { kind = kind_of_status b; channel = b land channel_mask };
     t.state <- Ready
   end
   else begin
-    (* System exclusive and system common messages cancel running status. *)
+    (* System exclusive and system common messages cancel running status,
+       so the data bytes of F1h-F3h find nothing remembered and are
+       dropped. *)
     t.running <- None;
-    t.state <-
-      (if b = sysex_start then Exclusive
-       else if b = quarter_frame || b = song_select then Common 1
-       else if b = song_position then Common 2
-       else Ready (* F4h-F7h: no data; an F7h here has ended the message above or nothing *))
+    t.state <- (if b = sysex_start then Exclusive else Ready)
   end;
   ended
 
@@ -109,16 +113,13 @@ let data_byte t d =
   match t.state with
   | Exclusive ->
     if Buffer.length t.sysex >= sysex_limit then begin
-      Buffer.clear t.sysex;
+      Buffer.reset t.sysex;
       t.dropped <- t.dropped + 1;
       t.state <- Too_long
     end
     else Buffer.add_char t.sysex (Char.chr d);
     None
   | Too_long -> None
-  | Common n ->
-    t.state <- (if n > 1 then Common (n - 1) else Ready);
-    None
   | Second (st, d1) ->
     t.state <- Ready;
     Some (message st d1 d)
