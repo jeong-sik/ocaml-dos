@@ -1,0 +1,3 @@
+(test
+ (name midi_channel_test)
+ (libraries midi_synth))

@@ -1,0 +1,3 @@
+(test
+ (name midi_tables_test)
+ (libraries midi_synth))
