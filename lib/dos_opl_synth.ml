@@ -1,4 +1,4 @@
-(* The OPL2's voices. See dos_opl_synth.mli. *)
+(* The OPL2's and the OPL3's voices. See dos_opl_synth.mli. *)
 
 module T = Dos_opl_tables
 
@@ -10,8 +10,15 @@ type operator = Modulator | Carrier
    silence. *)
 type stage = Attack | Decay | Sustain | Release
 
-(* Table 3-10, when 01h bit 5 lets E0h-F5h choose *)
-type wave = Sine | Half_sine | Abs_sine | Quarter_sine
+(* Table 3-10, when 01h bit 5 lets E0h-F5h choose; the OPL3 always lets
+   them, and adds four more in OPL3 mode (YMF262 datasheet, waveforms
+   4-7) *)
+type wave =
+  | Sine | Half_sine | Abs_sine | Quarter_sine
+  | Alt_sine    (* 4: a sine at twice the speed over the first half turn, then silence *)
+  | Camel_sine  (* 5: the same, both humps positive *)
+  | Square      (* 6: full volume, the sign of the half turn *)
+  | Log_saw     (* 7: falling by the phase in log units, the sign of the half turn *)
 
 type op = {
   off : int;               (* register offset: its registers are 20h + off .. E0h + off *)
@@ -40,6 +47,7 @@ type op = {
 }
 
 type channel = {
+  cr : int;                (* register offset: A0h + cr .. C0h + cr; 100h up in bank 1 *)
   m : op;
   c : op;
   mutable fnum : int;      (* A0h and B0h bits 0-1 *)
@@ -47,12 +55,17 @@ type channel = {
   mutable key_on : bool;   (* B0h bit 5 *)
   mutable fb : int;        (* C0h bits 1-3 *)
   mutable additive : bool; (* C0h bit 0: both operators to the output *)
+  mutable left : bool;     (* OPL3: C0h bit 4 (output A) in OPL3 mode, else on *)
+  mutable right : bool;    (* OPL3: C0h bit 5 (output B) in OPL3 mode, else on *)
 }
 
 type t = {
   regs : Dos_opl.t;
-  ch : channel array;
-  mutable waves : bool;    (* 01h bit 5 *)
+  opl3 : bool;
+  ch : channel array;      (* 9, or 18 on an OPL3 *)
+  mutable waves : bool;    (* 01h bit 5; always on an OPL3 *)
+  mutable opl3_mode : bool;(* 105h bit 0, NEW *)
+  mutable pairs : int;     (* 104h bits 0-5: 4-operator pairs *)
   mutable nts : bool;      (* 08h bit 6: rate key scaling splits on F-number bit 8, not 9 *)
   mutable am_deep : bool;  (* BDh bit 7 *)
   mutable vib_deep : bool; (* BDh bit 6 *)
@@ -60,11 +73,12 @@ type t = {
   mutable drums : int;     (* BDh bits 0-4 *)
   mutable tick : int;      (* samples made: the envelope's counter and both LFOs *)
   mutable noise : int;     (* 23-bit LFSR *)
-  mutable output : int;
+  mutable output : int * int;
   mutable clipped : int;
 }
 
 let channel_count = 9
+let opl3_channels = 18
 let bass_drum = 6  (* the channels rhythm mode takes: 6 bass drum, 7 hi-hat and snare, 8 tom and cymbal *)
 let hat_snare = 7
 let tom_cymbal = 8
@@ -86,6 +100,11 @@ let reg_conn = 0xC0
 let reg_wave = 0xE0
 let op_offsets = 0x16  (* 00h-15h, of which xx6h and xx7h are gaps *)
 let key_bit = 0x20
+let bank = 0x100
+let reg_pairs = 0x104
+let reg_new = 0x105
+let left_bit = 0x10
+let right_bit = 0x20
 
 let max_env = 511
 let steps_per_tl = 4      (* 0.75 dB *)
@@ -108,12 +127,16 @@ let carrier_shift = 3
 
 let reg t r = Dos_opl.register t.regs r
 
-let wave_of_bits v =
-  match v land 3 with
+let wave_of_bits ~eight v =
+  match v land if eight then 7 else 3 with
   | 0 -> Sine
   | 1 -> Half_sine
   | 2 -> Abs_sine
-  | _ -> Quarter_sine
+  | 3 -> Quarter_sine
+  | 4 -> Alt_sine
+  | 5 -> Camel_sine
+  | 6 -> Square
+  | _ -> Log_saw
 
 (* F-number and block as the phase generator turns them into an increment:
    one turn is 2^19, so a multiple of 1 makes F-number x 49716 / 2^(20 -
@@ -136,7 +159,7 @@ let load_op t ch op =
   let sl = sus lsr 4 in
   op.sl <- steps_per_sl * (if sl = 0xF then sl_last else sl);
   op.rr <- sus land 0xF;
-  op.wave <- wave_of_bits (reg t (reg_wave + op.off));
+  op.wave <- wave_of_bits ~eight:t.opl3_mode (reg t (reg_wave + op.off));
   let ksl = ksl_halves.(op.ksl) * T.key_scale_level ~block:ch.block ~fnum:ch.fnum / 2 in
   op.level <- (steps_per_tl * (level land 0x3F)) + ksl;
   (* Table 3-2: block and one F-number bit make the key scaling number,
@@ -150,15 +173,30 @@ let load_op t ch op =
   op.rks <- (if op.ksr then n else n lsr 2);
   op.inc <- phase_inc ~fnum:ch.fnum ~block:ch.block ~mult2:op.mult2
 
+(* 104h bits 0-2 pair channels 0-2 with 3-5, bits 3-5 pair 9-11 with
+   12-14. [Some k] when channel [i] is the first of pair bit [k], [None]
+   otherwise; [second] is the same for the channel three on. *)
+let pair_of i = if i < 3 then Some i else if i >= 9 && i < 12 then Some (i - 6) else None
+let first_of_pair t i = match pair_of i with Some k -> t.pairs land (1 lsl k) <> 0 | None -> false
+let second_of_pair t i = i >= 3 && first_of_pair t (i - 3)
+let pair_step = 3
+
+(* The second channel of a 4-operator pair plays at the first's
+   F-number and block and keys with it: its own A0h and B0h do nothing
+   while the pair is on (YMF262 datasheet, 4-operator mode). *)
 let load_channel t i =
   let ch = t.ch.(i) in
-  let b = reg t (reg_block + i) in
-  ch.fnum <- ((b land 3) lsl 8) lor reg t (reg_fnum + i);
+  let owner = if second_of_pair t i then t.ch.(i - pair_step) else ch in
+  let b = reg t (reg_block + owner.cr) in
+  ch.fnum <- ((b land 3) lsl 8) lor reg t (reg_fnum + owner.cr);
   ch.block <- (b lsr 2) land 7;
   ch.key_on <- b land key_bit <> 0;
-  let c = reg t (reg_conn + i) in
+  let c = reg t (reg_conn + ch.cr) in
   ch.fb <- (c lsr 1) land 7;
   ch.additive <- c land 1 <> 0;
+  (* an OPL3 outside OPL3 mode sends every channel to A and B *)
+  ch.left <- (not t.opl3_mode) || c land left_bit <> 0;
+  ch.right <- (not t.opl3_mode) || c land right_bit <> 0;
   load_op t ch ch.m;
   load_op t ch ch.c
 
@@ -204,7 +242,9 @@ let follow_keys t =
     t.ch
 
 let load_globals t =
-  t.waves <- reg t reg_test land waves_bit <> 0;
+  t.opl3_mode <- t.opl3 && reg t reg_new land 1 <> 0;
+  t.pairs <- (if t.opl3 then reg t reg_pairs land 0x3F else 0);
+  t.waves <- t.opl3 || reg t reg_test land waves_bit <> 0;
   t.nts <- reg t reg_note_sel land nts_bit <> 0;
   let bd = reg t reg_rhythm in
   t.am_deep <- bd land 0x80 <> 0;
@@ -254,18 +294,22 @@ let new_op off =
    sound starts does not move the envelope's step pattern, the LFOs or
    the noise. *)
 let create regs ~tick =
+  let opl3 = match Dos_opl.chip regs with Dos_opl.Opl2 -> false | Dos_opl.Opl3 -> true in
   let ch =
-    Array.init channel_count (fun i ->
-        let off = op_offset i in
-        { m = new_op off; c = new_op (off + carrier_shift); fnum = 0; block = 0; key_on = false;
-          fb = 0; additive = false })
+    Array.init (if opl3 then opl3_channels else channel_count) (fun i ->
+        (* channels 9-17 are channels 0-8 of the second bank *)
+        let base = i / channel_count * bank and local = i mod channel_count in
+        let off = base + op_offset local in
+        { cr = base + local; m = new_op off; c = new_op (off + carrier_shift); fnum = 0; block = 0;
+          key_on = false; fb = 0; additive = false; left = true; right = true })
   in
   let t =
-    { regs; ch; waves = false; nts = false; am_deep = false; vib_deep = false; rhythm = false;
-      drums = 0; tick; noise = noise_at tick; output = 0; clipped = 0 }
+    { regs; opl3; ch; waves = false; opl3_mode = false; pairs = 0; nts = false; am_deep = false;
+      vib_deep = false; rhythm = false; drums = 0; tick; noise = noise_at tick; output = (0, 0);
+      clipped = 0 }
   in
   load_globals t;
-  for i = 0 to channel_count - 1 do load_channel t i done;
+  Array.iteri (fun i _ -> load_channel t i) t.ch;
   (* held keys stay held: no edge, so no attack *)
   Array.iteri
     (fun i ch ->
@@ -281,20 +325,26 @@ let channel_of_offset off =
   let row = off lsr 3 and col = off land 7 in
   if off >= op_offsets || col >= 6 then None else Some ((row * 3) + (col mod 3))
 
-let written t r =
-  if r = reg_test || r = reg_note_sel || r = reg_rhythm then begin
+let written t reg =
+  (* a register of the second bank works on channels 9-17 *)
+  let first = reg / bank * channel_count and r = reg mod bank in
+  if reg = reg_test || reg = reg_note_sel || reg = reg_rhythm || reg = reg_pairs || reg = reg_new
+  then begin
     load_globals t;
-    for i = 0 to channel_count - 1 do load_channel t i done;
+    Array.iteri (fun i _ -> load_channel t i) t.ch;
     follow_keys t
   end
+  else if first >= Array.length t.ch then ()
   else if (r >= reg_mode && r < reg_fnum) || (r >= reg_wave && r < reg_wave + op_offsets) then
     match channel_of_offset (r land 0x1F) with
     | None -> ()
-    | Some i -> load_channel t i
+    | Some i -> load_channel t (first + i)
   else if (r >= reg_fnum && r < reg_fnum + channel_count)
           || (r >= reg_block && r < reg_block + channel_count)
           || (r >= reg_conn && r < reg_conn + channel_count) then begin
-    load_channel t (r land 0xF);
+    let i = first + (r land 0xF) in
+    load_channel t i;
+    if first_of_pair t i then load_channel t (i + pair_step);
     follow_keys t
   end
 
@@ -340,11 +390,26 @@ let op_output t op ~index ~atten =
     let negative = p land 0x200 <> 0 and mirrored = p land 0x100 <> 0 in
     let quarter = if mirrored then 0xFF - (p land 0xFF) else p land 0xFF in
     let env = atten lsl log_per_env in
+    (* waveforms 4 and 5 run a sine at twice the speed over the first
+       half turn: point 2p's quarter *)
+    let double = p lsl 1 in
+    let double_quarter =
+      if double land 0x100 <> 0 then 0xFF - (double land 0xFF) else double land 0xFF
+    in
     match (if t.waves then op.wave else Sine) with
     | Sine -> signed (T.log_sin quarter + env) negative
     | Half_sine -> if negative then 0 else signed (T.log_sin quarter + env) false
     | Abs_sine -> signed (T.log_sin quarter + env) false
     | Quarter_sine -> if mirrored then 0 else signed (T.log_sin (p land 0xFF) + env) false
+    | Alt_sine ->
+      if negative then 0 else signed (T.log_sin double_quarter + env) (double land 0x200 <> 0)
+    | Camel_sine -> if negative then 0 else signed (T.log_sin double_quarter + env) false
+    | Square -> signed env negative
+    | Log_saw ->
+      (* 8 log units a point from the half turn's start, mirrored in the
+         second half *)
+      let from_start = if negative then index_mask - p else p in
+      signed ((from_start lsl log_per_env) + env) negative
 
 let atten op ~am = min max_env (op.env + op.level + if op.trem then am else 0)
 let index op = op.phase lsr index_shift
@@ -359,12 +424,40 @@ let emit op v =
    two turns, 2048 phase units, so the mean shifted by 9 - fb. *)
 let feedback_shift = 9
 
+let feedback ch =
+  if ch.fb = 0 then 0 else (ch.m.out + ch.m.out_prev) asr (feedback_shift - ch.fb)
+
+(* An operator's output with [input] added to its phase. *)
+let play t op ~am input = emit op (op_output t op ~index:(index op + input) ~atten:(atten op ~am))
+
 let melodic t ch ~am =
-  let m = ch.m and c = ch.c in
-  let fb = if ch.fb = 0 then 0 else (m.out + m.out_prev) asr (feedback_shift - ch.fb) in
-  let mo = emit m (op_output t m ~index:(index m + fb) ~atten:(atten m ~am)) in
-  if ch.additive then mo + emit c (op_output t c ~index:(index c) ~atten:(atten c ~am))
-  else emit c (op_output t c ~index:(index c + mo) ~atten:(atten c ~am))
+  let mo = play t ch.m ~am (feedback ch) in
+  if ch.additive then mo + play t ch.c ~am 0 else play t ch.c ~am mo
+
+(* An OPL3 4-operator channel: channel [a]'s operators, then channel
+   [b]'s (three on), joined by the connection bits of both (YMF262
+   datasheet): 0 0 is 1 -> 2 -> 3 -> 4; 1 0 is 1 + (2 -> 3 -> 4); 0 1 is
+   (1 -> 2) + (3 -> 4); 1 1 is 1 + (2 -> 3) + 4. The first operator's
+   feedback is channel [a]'s. *)
+let four_op t a b ~am =
+  let o1 = play t a.m ~am (feedback a) in
+  match a.additive, b.additive with
+  | false, false ->
+    let o2 = play t a.c ~am o1 in
+    let o3 = play t b.m ~am o2 in
+    play t b.c ~am o3
+  | true, false ->
+    let o2 = play t a.c ~am 0 in
+    let o3 = play t b.m ~am o2 in
+    o1 + play t b.c ~am o3
+  | false, true ->
+    let o2 = play t a.c ~am o1 in
+    let o3 = play t b.m ~am 0 in
+    o2 + play t b.c ~am o3
+  | true, true ->
+    let o2 = play t a.c ~am 0 in
+    let o3 = play t b.m ~am o2 in
+    o1 + o3 + play t b.c ~am 0
 
 (* Rhythm mode's three noisy drums take their phase from bits of the
    hi-hat's and the cymbal's operator phases and the noise generator, as
@@ -383,7 +476,7 @@ let melodic t ch ~am =
      is another recurrence, so against it the polarity of a random bit
      cannot be told.
    The bass drum and the tom are ordinary operators. *)
-let rhythm_sum t ~am =
+let rhythm_parts t ~am =
   let bd = t.ch.(bass_drum) and hs = t.ch.(hat_snare) and tt = t.ch.(tom_cymbal) in
   let hh = index hs.m land index_mask and tc = index tt.c land index_mask in
   let noise = t.noise land 1 in
@@ -397,7 +490,10 @@ let rhythm_sum t ~am =
     emit bd.c (op_output t bd.c ~index:(index bd.c + if bd.additive then 0 else bm) ~atten:(atten bd.c ~am))
   in
   let one op i = emit op (op_output t op ~index:i ~atten:(atten op ~am)) in
-  bass + one hs.m hh_index + one hs.c sd_index + one tt.m (index tt.m) + one tt.c tc_index
+  (* each part is the sum of its channel's two drums *)
+  let hat_snare = one hs.m hh_index + one hs.c sd_index in
+  let tom_cymbal = one tt.m (index tt.m) + one tt.c tc_index in
+  (bass, hat_snare, tom_cymbal)
 
 (* A register's rate (0-15) as the envelope runs it: four times it plus
    the key scaling offset; 0 stays 0, an envelope that never moves. *)
@@ -446,19 +542,52 @@ let dac v =
 
 let rhythm_gain = 2  (* the drums come out twice, 6 dB up *)
 
-let sample t =
-  let am = tremolo t in
+let clip t v =
+  if v > sample_max then (t.clipped <- t.clipped + 1; sample_max)
+  else if v < sample_min then (t.clipped <- t.clipped + 1; sample_min)
+  else v
+
+(* The OPL2: every channel into one sum, through the DAC's steps. *)
+let opl2_sample t ~am =
   let sum = ref 0 in
   let melodic_channels = if t.rhythm then bass_drum else channel_count in
   for i = 0 to melodic_channels - 1 do sum := !sum + melodic t t.ch.(i) ~am done;
-  if t.rhythm then sum := !sum + (rhythm_gain * rhythm_sum t ~am);
-  let v =
-    if !sum > sample_max then (t.clipped <- t.clipped + 1; sample_max)
-    else if !sum < sample_min then (t.clipped <- t.clipped + 1; sample_min)
-    else !sum
+  if t.rhythm then begin
+    let bass, hats, toms = rhythm_parts t ~am in
+    sum := !sum + (rhythm_gain * (bass + hats + toms))
+  end;
+  let v = dac (clip t !sum) in
+  (v, v)
+
+(* The OPL3: each channel to output A (left) and B (right) by its own
+   bits, no DAC steps: the YAC512 takes 16 bits. *)
+let opl3_sample t ~am =
+  let left = ref 0 and right = ref 0 in
+  let add ch v =
+    if ch.left then left := !left + v;
+    if ch.right then right := !right + v
   in
-  t.output <- dac v;
-  for i = 0 to channel_count - 1 do
+  Array.iteri
+    (fun i ch ->
+      let drum = t.rhythm && i >= bass_drum && i <= tom_cymbal in
+      if drum || second_of_pair t i then ()
+      else if first_of_pair t i then add ch (four_op t ch t.ch.(i + pair_step) ~am)
+      else add ch (melodic t ch ~am))
+    t.ch;
+  if t.rhythm then begin
+    let bass, hats, toms = rhythm_parts t ~am in
+    add t.ch.(bass_drum) (rhythm_gain * bass);
+    add t.ch.(hat_snare) (rhythm_gain * hats);
+    add t.ch.(tom_cymbal) (rhythm_gain * toms)
+  end;
+  let l = clip t !left in
+  let r = clip t !right in
+  (l, r)
+
+let sample t =
+  let am = tremolo t in
+  t.output <- (if t.opl3 then opl3_sample t ~am else opl2_sample t ~am);
+  for i = 0 to Array.length t.ch - 1 do
     let ch = t.ch.(i) in
     step_phase t ch ch.m;
     step_phase t ch ch.c;
@@ -472,7 +601,7 @@ let output t = t.output
 let clipped t = t.clipped
 
 let envelope t ~channel which =
-  if channel < 0 || channel >= channel_count then None
+  if channel < 0 || channel >= Array.length t.ch then None
   else
     let ch = t.ch.(channel) in
     match which with

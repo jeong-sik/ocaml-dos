@@ -485,11 +485,12 @@ let render_audio t ~until =
           Dos_opl_synth.sample a.fm;
           a.fm_next <- a.fm_next + fm_cycles
         done;
-        (* every source so far is the same on both sides *)
+        (* the speaker and the DAC are the same on both sides *)
         let level, next = speaker c in
         let dac, dac_next = sb c in
-        let both = level + dac + Dos_audio.fm_level (Dos_opl_synth.output a.fm) in
-        (both, both, min (min next dac_next) a.fm_next))
+        let fm_left, fm_right = Dos_opl_synth.output a.fm in
+        (level + dac + Dos_audio.fm_level fm_left, level + dac + Dos_audio.fm_level fm_right,
+         min (min next dac_next) a.fm_next))
 
 let catch_up_audio t = render_audio t ~until:t.now
 

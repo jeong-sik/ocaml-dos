@@ -1,14 +1,27 @@
-(* The OPL2's voice registers. See dos_opl.mli. *)
+(* The OPL2's and the OPL3's voice registers. See dos_opl.mli. *)
 
 let register_count = 0xF6
 
-type t = { regs : Bytes.t }
+type chip = Opl2 | Opl3
 
-let create () = { regs = Bytes.make register_count '\000' }
+let bank = 0x100
 
-let write t reg v = if reg >= 0 && reg < register_count then Bytes.set_uint8 t.regs reg (v land 0xFF)
+type t = { chip : chip; regs : Bytes.t (* bank 0, then bank 1 on an OPL3 *) }
 
-let register t reg = if reg >= 0 && reg < register_count then Bytes.get_uint8 t.regs reg else 0
+let banks = function Opl2 -> 1 | Opl3 -> 2
+
+let create ?(chip = Opl2) () = { chip; regs = Bytes.make (banks chip * bank) '\000' }
+
+let chip t = t.chip
+
+(* 000h-0F5h, and 100h-1F5h on an OPL3: the byte at [reg] *)
+let slot t reg =
+  let b = reg / bank and r = reg mod bank in
+  if reg >= 0 && b < banks t.chip && r < register_count then Some reg else None
+
+let write t reg v = Option.iter (fun i -> Bytes.set_uint8 t.regs i (v land 0xFF)) (slot t reg)
+
+let register t reg = match slot t reg with Some i -> Bytes.get_uint8 t.regs i | None -> 0
 
 module C = Dos_snap_codec
 
