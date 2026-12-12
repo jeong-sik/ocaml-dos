@@ -222,7 +222,7 @@ let synth ?(rate = 49716) script =
 
 let sample s =
   Midi_synth.sample s;
-  (Midi_synth.left s, Midi_synth.right s, Midi_synth.mono s)
+  (Midi_synth.left s, Midi_synth.right s)
 
 (* FNV-1a over the samples' 16-bit values, kept to 48 bits *)
 let digest a =
@@ -244,14 +244,13 @@ let through_synth () =
   let rate = 49716 and n = 3000 in
   let s = synth script and d = device ~rate script in
   let got = Array.init n (fun _ -> sample s) in
-  let want = Array.map (fun (l, r) -> (l, r, l + r)) (out d n) in
-  check "bytes reach the device" (got = want);
+  check "bytes reach the device" (got = out d n);
   checki "nothing clipped" (Midi_synth.clipped s) 0;
   let counted = synth ([ sysex 0x200000 [ 1; 2 ] ] @ List.init 1100 (fun _ -> P.Control { channel = 1; controller = 3; value = 0 })) in
   check "the MT-32's counts" (Midi_synth.dropped_bytes counted = 0 && Midi_synth.overflowed counted = 78);
   ignore (sample counted);
   checki "display bytes" (Midi_synth.dropped_bytes counted) 2;
-  let flat = Array.concat (Array.to_list (Array.map (fun (l, r, _) -> [| l; r |]) got)) in
+  let flat = Array.concat (Array.to_list (Array.map (fun (l, r) -> [| l; r |]) got)) in
   check "something sounds" (Array.exists (( <> ) 0) flat);
   (* The samples of this script, as an arm64 host made them. Synthesis
      is integer arithmetic only (RFC 0009), so an amd64 host must make
@@ -260,7 +259,7 @@ let through_synth () =
   let loud = synth (timbres ~s:(E.timbre ~plays:15 []) () @ List.init 6 (fun i -> note ~velocity:127 (48 + (i * 7)))) in
   let peaks = Array.init 4000 (fun _ -> sample loud) in
   check "a loud chord is clipped" (Midi_synth.clipped loud > 0);
-  check "to 16 bits" (Array.for_all (fun (l, r, m) -> List.for_all (fun v -> v >= -32768 && v <= 32767) [ l; r; m ]) peaks)
+  check "to 16 bits" (Array.for_all (fun (l, r) -> List.for_all (fun v -> v >= -32768 && v <= 32767) [ l; r ]) peaks)
 
 let run () =
   queue ();

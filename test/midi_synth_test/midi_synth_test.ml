@@ -1,5 +1,5 @@
 (* RFC 0009 stage 2: the sound module without sound data. Bytes are read
-   and dropped; every sample is 0 on both sides and in mono. *)
+   and dropped; every sample is 0 on both sides. *)
 
 let failed = ref 0
 
@@ -14,13 +14,13 @@ module S = Midi_synth
 let test_silent () =
   let s = S.create ~rate:49716 ~tick:0 S.Silent in
   check "rate" (S.rate s = 49716);
-  check "0 before the first sample" (S.left s = 0 && S.right s = 0 && S.mono s = 0);
+  check "0 before the first sample" (S.left s = 0 && S.right s = 0);
   (* a note on, a program change, a GM System On and a long note *)
   List.iter (S.byte s) [ 0xC0; 0; 0x90; 60; 127; 0xF0; 0x7E; 0x7F; 0x09; 0x01; 0xF7 ];
   let loud = ref 0 in
   for _ = 1 to 4096 do
     S.sample s;
-    loud := max !loud (max (abs (S.left s)) (max (abs (S.right s)) (abs (S.mono s))))
+    loud := max !loud (max (abs (S.left s)) (abs (S.right s)))
   done;
   check "silent" (!loud = 0);
   check "nothing clipped" (S.clipped s = 0);
