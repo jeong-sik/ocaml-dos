@@ -1,0 +1,3 @@
+(test
+ (name dos_lpt_dac_test)
+ (libraries dosmachine))
