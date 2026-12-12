@@ -66,6 +66,10 @@ let restore_exn s =
 let snapshot_header_len = String.length "OCAML-DOS-SNAPSHOT\000" + 8 + 32 + 16
 let payload s = String.sub s snapshot_header_len (String.length s - snapshot_header_len)
 let with_payload s p = String.sub s 0 (snapshot_header_len - 16) ^ Digest.string p ^ p
+(* A tag no device takes: tags rise from 1, so the last byte value stays
+   free, and a record under it is refused as unknown, not misread. *)
+let unknown_tag = "\xFF"
+
 let corrupt s = match Dos_snapshot.restore s with Error (Dos_snapshot.Corrupt _) -> true | Ok _ | Error _ -> false
 
 let samples b = Array.init (Bytes.length b / 2) (fun i -> Bytes.get_int16_le b (2 * i))
@@ -261,7 +265,7 @@ let test_snapshot () =
   check "record 2 before record 1 is refused"
     (corrupt (with_payload s (payload none_bda ^ "\002" ^ record ^ "\001" ^ tandy)));
   check "record 2 twice is refused" (corrupt (with_payload s (payload s ^ "\002" ^ record)));
-  check "record 3 is unknown" (corrupt (with_payload none (payload none ^ "\003")));
+  check "a tag no device takes is unknown" (corrupt (with_payload none (payload none ^ unknown_tag)));
   let ahead = L.create L.Disney in
   L.pull ahead ~drain:1_000_000_000;
   check "a FIFO drained past the machine's time is refused"

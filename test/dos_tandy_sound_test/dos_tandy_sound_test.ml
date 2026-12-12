@@ -289,6 +289,10 @@ let restore_exn s =
   | Ok m -> m
   | Error e -> failwith (Dos_snapshot.error_to_string e)
 
+(* A tag no device takes: tags rise from 1, so the last byte value stays
+   free, and a record under it is refused as unknown, not misread. *)
+let unknown_tag = "\xFF"
+
 let corrupt s = match Dos_snapshot.restore s with Error (Dos_snapshot.Corrupt _) -> true | Ok _ | Error _ -> false
 
 let test_snapshot () =
@@ -312,7 +316,7 @@ let test_snapshot () =
     take (ports m) ~cycle:2_700_000
   in
   check "restored: the same samples after" (sound r = sound m);
-  check "record 2 is unknown" (corrupt (with_payload none (payload none ^ "\002")));
+  check "a tag no device takes is unknown" (corrupt (with_payload none (payload none ^ unknown_tag)));
   check "record 0 is unknown" (corrupt (with_payload none (payload none ^ "\000")));
   check "record 1 twice is refused" (corrupt (with_payload s (payload s ^ "\001" ^ record)));
   check "a cut record is refused"
