@@ -1,7 +1,7 @@
-(** The Gravis UltraSound's GF1 at base port 240h (RFC 0008, stages 6a and
-    6b): its ports, the global registers, 1MB of sample DRAM, the DRAM DMA
+(** The Gravis UltraSound's GF1 at base port 240h (RFC 0008, stages 6a to
+    6c): its ports, the global registers, 1MB of sample DRAM, the DRAM DMA
     upload, the two timers, the 32 voices ({!Dos_gus_voice}) on their
-    frame grid, and the IRQ status.
+    frame grid, the IRQ status, and the listener's copy.
 
     The registers follow the Gravis UltraSound SDK 2.10 (1993), chapter 2.
     Where the SDK says nothing the model takes DOSBox-staging's
@@ -130,20 +130,48 @@ val in_time : t -> hz:int -> cycle:int -> bool
     {!Dos_snapshot} refuses a card that has. It compares counts, so a
     crafted count does not wrap into the past. *)
 
-(** {1 Sound} *)
+(** {1 Sound}
+
+    The card's sound is a level that holds from one change to the next:
+    the sum the active voices give in their state of the moment, from the
+    DRAM's bytes of the moment. It changes at each frame, after the
+    voices move, and at each write that touches a voice or a DRAM byte. A
+    listener walks a copy of the card ({!listen}) frame by frame. *)
+
+val listen : t -> hz:int -> cycle:int -> t
+(** A copy for the listener: the registers, the voices and the frame grid
+    its own, its voices moved to the frames due by [cycle], the DRAM the
+    card's own bytes, shared. Its DMA and timers are stopped, so nothing
+    the copy runs writes DRAM. The card stays as it was. *)
+
+val on_dram_write : t -> (int -> unit) -> unit
+(** [on_dram_write t f]: [f at] runs just before a DRAM byte changes, with
+    the CPU cycle it changes at: a DMA unit at its slot, a 3X7 write at
+    its own cycle. Not machine state: a restored card has none. *)
 
 val next_frame : t -> hz:int -> int
 (** The CPU cycle of the next frame; [max_int] while the GF1 is in
     reset. *)
 
-val render_frame : t -> int * int
-(** The left and right levels the active voices sum to at this frame,
-    read from the card's own DRAM, then the frame: each active voice moves
-    one step. The levels are zero while 4Ch bit 1 holds the DACs off; the
-    voices still move. A stopped voice still sounds the sample at its
-    position (the SDK: "all voices are being summed in to the final
-    output, even if they are not running"). Invalid_argument while the
-    GF1 is in reset. *)
+val frame : t -> unit
+(** The frame: each active voice moves one step. Invalid_argument while
+    the GF1 is in reset. *)
+
+val sounding : t -> bool
+(** 4Ch holds the GF1 out of reset (bit 0) and the DACs on (bit 1). *)
+
+val sound_register : t -> bool
+(** Whether a 3X5 write now, to the register 3X3 selects, can change what
+    the card plays: a voice register, 0Eh or 4Ch. The DMA, DRAM address,
+    timer and sampling registers cannot; their DRAM bytes reach the
+    listener through {!on_dram_write}. *)
+
+val level : t -> int * int
+(** The left and right levels the active voices sum to now
+    ({!Dos_gus_voice.output}), zero unless {!sounding}. A stopped voice
+    still sounds the sample at its position (the SDK: "all voices are
+    being summed in to the final output, even if they are not
+    running"). *)
 
 (** {1 Snapshot} *)
 

@@ -1,8 +1,8 @@
 (* RFC 0008 stage 6b: the voices inside the GF1. The voice registers
    through 3X2-3X5, the frame grid and its rate, the voice flags in 2X6
-   and 8Fh, when the card asks to be woken for them, the frames' levels,
-   that a card pulled by arithmetic ends where one walked frame by frame
-   does, and the record. *)
+   and 8Fh, when the card asks to be woken for them, the levels, that a
+   card pulled by arithmetic ends where one walked frame by frame does,
+   and the record. Stage 6c: the listener's copy and the DRAM hook. *)
 
 module C = Dos_snap_codec
 module G = Dos_gus
@@ -98,6 +98,11 @@ let position g v =
   voice g v;
   ((read16 g (read_offset + r_position_high) lsl 16) lor read16 g (read_offset + r_position_low)) / sample
 
+let bytes_of g =
+  let w = C.writer () in
+  G.write_state w g;
+  C.contents w
+
 let test_routing () =
   let g = ready () in
   voice g 5;
@@ -125,8 +130,8 @@ let test_routing () =
 let test_frames () =
   let g = G.create () in
   check_int "in reset: no frame" (G.next_frame g ~hz) max_int;
-  check "in reset: render_frame refuses"
-    (match G.render_frame g with _ -> false | exception Invalid_argument _ -> true);
+  check "in reset: frame refuses"
+    (match G.frame g with () -> false | exception Invalid_argument _ -> true);
   play g 0 ~control:irq ~until:10;
   check_int "in reset a voice set to flag wakes nothing" (G.due_at g ~hz) max_int;
   reg8 g ~now:500 r_reset running;
@@ -136,7 +141,7 @@ let test_frames () =
   let c0 = 1_000 in
   reg8 g ~now:c0 r_reset running;
   check_int "out of reset: the grid starts" (G.next_frame g ~hz) (frame ~start:c0 ~n:14 1);
-  for _ = 1 to 999 do ignore (G.render_frame g) done;
+  for _ = 1 to 999 do G.frame g done;
   check_int "frame 1000" (G.next_frame g ~hz) (frame ~start:c0 ~n:14 1_000);
   (* one second of 14 voices is 44100 frames *)
   let g = ready () in
@@ -247,7 +252,7 @@ let test_voice_irq () =
   let g = ready () in
   play g 3 ~control:irq ~until:100;
   play g 9 ~control:irq ~until:50;
-  for _ = 1 to 50 do ignore (G.render_frame g) done;
+  for _ = 1 to 50 do G.frame g done;
   check_int "walked: 2X6 bit 5 at frame 50" (inp g G.irq_status_port) 0x20;
   check_int "walked: next wake-up voice 3's end" (G.due_at g ~hz) (frame ~start:0 ~n:14 100)
 
@@ -260,16 +265,75 @@ let test_render () =
     out g G.dram_port 0x40
   done;
   play g 0 ~until:100;
-  check "full volume, left" (G.render_frame g = (0x4000, 0));
+  check "full volume, left" (G.level g = (0x4000, 0));
+  G.frame g;
   play g 1 ~until:100 ~pan:15;
-  check "two voices sum" (G.render_frame g = (0x4000, 0x4000));
+  check "two voices sum" (G.level g = (0x4000, 0x4000));
+  G.frame g;
   reg8 g r_reset 0x05;
-  check "the DACs off: silence" (G.render_frame g = (0, 0));
+  check "the DACs off: not sounding" (not (G.sounding g));
+  check "the DACs off: silence" (G.level g = (0, 0));
+  G.frame g;
   check_int "the voices still move" (position g 0) 3;
   reg8 g r_reset running;
+  check "sounding again" (G.sounding g);
   reg8 g r_voices (15 - 1);
   play g 14 ~until:100 ~pan:15;
-  check "a 15th voice once active" (G.render_frame g = (0x4000, 0x8000))
+  check "a 15th voice once active" (G.level g = (0x4000, 0x8000));
+  (* the level moves with the DRAM under a voice, between frames too *)
+  voice g 0;
+  reg16 g r_position_low 0;
+  reg16 g 0x43 0;
+  out g G.dram_port 0x20;
+  check "a DRAM byte under voices 0 and 14 changes the level" (G.level g = (0x2000, 0x6000));
+  reg8 g r_reset 0;
+  check "in reset: silence" (G.level g = (0, 0) && not (G.sounding g))
+
+(* The listener's copy: pulled to its cycle, the DRAM shared, the DMA and
+   timers stopped; the card itself untouched. The hook sees each DRAM
+   write's cycle before the byte changes. *)
+let test_listen () =
+  let g = ready () in
+  play g 0 ~until:1000;
+  let card = bytes_of g in
+  let l = G.listen g ~hz ~cycle:(frame ~start:0 ~n:14 10) in
+  check "the card untouched" (bytes_of g = card);
+  check_int "the copy at frame 10" (position l 0) 10;
+  check_int "its next frame" (G.next_frame l ~hz) (frame ~start:0 ~n:14 11);
+  let l9 = G.listen g ~hz ~cycle:(frame ~start:0 ~n:14 10 - 1) in
+  check_int "a cycle before: frame 9" (position l9 0) 9;
+  reg16 g 0x43 10;
+  out g G.dram_port 0x7F;
+  check "the card's DRAM write reaches the copy" (G.level l = (0x7F00, 0));
+  (* hooks *)
+  let seen = ref [] in
+  let record what = G.on_dram_write g (fun at -> seen := (what, at, G.dram_byte g 0x1000) :: !seen) in
+  record "3X7";
+  reg16 g 0x43 0x1000;
+  out g ~now:777 G.dram_port 0x55;
+  check "3X7: before the byte, at its cycle" (!seen = [ ("3X7", 777, 0) ]);
+  seen := [];
+  let mem = Bytes.make 0x100000 '\x11' in
+  let dma = Dos_dma.create () in
+  let o p v = ignore (Dos_dma.port_out dma p v) in
+  List.iter (fun (p, v) -> o p v)
+    [ (0x0C, 0); (0x06, 0); (0x06, 0); (0x82, 2); (0x07, 1); (0x07, 0); (0x0B, 0x4B); (0x0A, 0x03) ];
+  reg16 g 0x42 (0x1000 lsr 4);
+  reg8 g ~now:5_000 0x41 0x01;
+  G.advance g ~hz ~now:6_000 ~dma ~mem;
+  let slot k = 5_000 + up k ~num:hz ~den:650_000 in
+  check "DMA: each unit at its slot, before its byte"
+    (List.rev !seen = [ ("3X7", slot 1, 0x55); ("3X7", slot 2, 0x11) ]);
+  (* the copy's DMA is stopped: pulling it writes nothing *)
+  let g = ready () in
+  reg16 g 0x42 (0x1000 lsr 4);
+  reg8 g 0x41 0x01;
+  let l = G.listen g ~hz ~cycle:0 in
+  let dma = Dos_dma.create () in
+  List.iter (fun (p, v) -> ignore (Dos_dma.port_out dma p v))
+    [ (0x0C, 0); (0x06, 0); (0x06, 0); (0x82, 2); (0x07, 1); (0x07, 0); (0x0B, 0x4B); (0x0A, 0x03) ];
+  G.advance l ~hz ~now:6_000 ~dma ~mem;
+  check "the copy's DMA moves no byte" (G.dram_byte g 0x1000 = 0 && G.due_at l ~hz = max_int)
 
 (* several voices looping, ramping, rolling and flagging *)
 let program g =
@@ -289,11 +353,6 @@ let program g =
   reg16 g r_volume 0x1000;
   reg8 g r_volume_control (0x18 lor irq)
 
-let bytes_of g =
-  let w = C.writer () in
-  G.write_state w g;
-  C.contents w
-
 let test_pull_equals_walk () =
   let until = 3 * hz in
   let reads = [ hz / 3; hz; 2 * hz ] in
@@ -306,7 +365,7 @@ let test_pull_equals_walk () =
     let next = min until (!c + 1 + Random.State.int st 40_000) in
     let next = match !reads_left with r :: _ when r <= next -> r | _ -> next in
     G.advance pulled ~hz ~now:next ~dma:no_dma ~mem:no_mem;
-    while G.next_frame walked ~hz <= next do ignore (G.render_frame walked) done;
+    while G.next_frame walked ~hz <= next do G.frame walked done;
     (match !reads_left with
      | r :: rest when r = next ->
        reads_left := rest;
@@ -441,6 +500,7 @@ let () =
   test_frames ();
   test_voice_irq ();
   test_render ();
+  test_listen ();
   test_pull_equals_walk ();
   test_guest_corners ();
   test_cache ();

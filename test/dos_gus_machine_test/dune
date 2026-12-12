@@ -1,0 +1,3 @@
+(test
+ (name dos_gus_machine_test)
+ (libraries dosmachine))

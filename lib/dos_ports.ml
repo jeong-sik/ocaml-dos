@@ -81,6 +81,11 @@ type audio = {
   (** [tandy] 의 사본. 렌더가 한 틱씩 걷고, 칩에 쓸 때마다 다시 베낀다 *)
   mutable lpt_copy : Dos_lpt_dac.t option;
   (** [lpt] 의 사본. 렌더가 빠짐마다 걷고, 378h·37Ah 에 쓸 때마다 다시 베낀다 *)
+  mutable gus_copy : Dos_gus.t option;
+  (** [gus] 의 사본({!Dos_gus.listen}). DRAM 은 카드와 같이 쓴다. 렌더가
+      프레임마다 걷고, 3X5 에 쓸 때마다 다시 베낀다 *)
+  mutable gus_level : (int * int) option;
+  (** 사본의 지금 레벨. 프레임, 다시 베끼기, DRAM 쓰기가 지운다 *)
 }
 
 type t = {
@@ -125,6 +130,10 @@ type t = {
   (** C0h·C1h 의 Tandy·PCjr 3음 칩. 스냅숏의 끝 기록이 꽂고 뺀다 *)
   mutable lpt : Dos_lpt_dac.t option;
   (** LPT1(378h-37Ah)의 DAC. 스냅숏의 끝 기록이 꽂고 뺀다 *)
+  mutable gus : Dos_gus.t option;
+  (** 240h 의 Gravis UltraSound. 스냅숏의 끝 기록이 꽂고 뺀다 *)
+  mutable gus_line : bool;
+  (** GF1 의 IRQ 선이 PIC 에 마지막으로 보인 값. 카드에서 나온다 *)
   mutable audio : audio option;
 }
 
@@ -221,6 +230,8 @@ let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
     mpu = (if mpu401 then Some (Dos_mpu401.create ()) else None);
     tandy = None;
     lpt = None;
+    gus = None;
+    gus_line = false;
     audio = None;
   }
 
@@ -458,6 +469,36 @@ let plug_lpt_dac t dac =
   if Option.is_some t.audio then invalid_arg "Dos_ports.plug_lpt_dac: sound is on";
   t.lpt <- dac
 
+let gus t = t.gus
+
+let plug_gus t card =
+  if Option.is_some t.audio then invalid_arg "Dos_ports.plug_gus: sound is on";
+  t.gus <- card;
+  t.gus_line <- (match card with Some g -> Dos_gus.irq_line g | None -> false)
+
+(* The GF1's line asks the PIC when it rises: a source that comes while
+   it is high makes no new edge (Dos_gus.irq_line). When it falls, an
+   ask the CPU has not taken goes away, as the DSP's does. *)
+let follow_gus_line t g =
+  let line = Dos_gus.irq_line g in
+  if line && not t.gus_line then Dos_pic.raise_irq t.pic Dos_pic.Gus
+  else if not line then Dos_pic.lower_irq t.pic Dos_pic.Gus;
+  t.gus_line <- line
+
+let pull_gus t g ~now =
+  Dos_gus.advance g ~hz:(cpu_hz t) ~now ~dma:t.dma ~mem:t.mem;
+  follow_gus_line t g
+
+let gus_due t =
+  match t.gus with
+  | Some g -> Dos_gus.due_at g ~hz:(cpu_hz t)
+  | None -> max_int
+
+let run_gus t ~cycle =
+  match t.gus with
+  | Some g -> pull_gus t g ~now:cycle
+  | None -> ()
+
 (* A port access counts a pulled device up to the port side's time, and
    sound starts at the CPU's: a device that has counted past either
    cannot go on. *)
@@ -589,6 +630,30 @@ let render_audio t ~until =
         done;
         (Dos_audio.sb_level (Dos_lpt_dac.output g), if Dos_lpt_dac.waiting g then next () else max_int)
     in
+    (* the GUS's copy walks its frames up to [c]; its level holds until
+       the next frame, or until a DRAM write or a 3X5 write splits the
+       render. A copy in reset or with its DACs off stays silent until a
+       3X5 write copies the card again, so it is not walked. *)
+    let gus c =
+      match a.gus_copy with
+      | None -> (0, 0, max_int)
+      | Some g when not (Dos_gus.sounding g) -> (0, 0, max_int)
+      | Some g ->
+        let next () = Dos_gus.next_frame g ~hz:(cpu_hz t) in
+        while next () <= c do
+          Dos_gus.frame g;
+          a.gus_level <- None
+        done;
+        let l, r =
+          match a.gus_level with
+          | Some lr -> lr
+          | None ->
+            let lr = Dos_gus.level g in
+            a.gus_level <- Some lr;
+            lr
+        in
+        (Dos_audio.sb_level l, Dos_audio.sb_level r, next ())
+    in
     Dos_audio.render a.mix ~until (fun c ->
         (* the FM chip makes a sample at each of its ticks and holds it
            until the next; a tick's sample sees every register written by
@@ -603,10 +668,11 @@ let render_audio t ~until =
         let fm_left, fm_right = Dos_opl_synth.output a.fm in
         let psg_level, psg_next = psg c in
         let lpt_level, lpt_next = lpt c in
+        let gus_l, gus_r, gus_next = gus c in
         let both = psg_level + lpt_level in
-        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + both,
-          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + both,
-          min (min (min (min next dac_next) a.fm_next) psg_next) lpt_next ))
+        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + both + gus_l,
+          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + both + gus_r,
+          min (min (min (min (min next dac_next) a.fm_next) psg_next) lpt_next) gus_next ))
 
 let catch_up_audio t = render_audio t ~until:t.now
 
@@ -639,14 +705,32 @@ let start_audio ?(channels = Dos_audio.Mono) t ~rate ~cycle =
   (* The DAC's copy needs no pull: at most 15 samples wait, and the
      render's walk drains them where they would have drained. *)
   let lpt dac = Dos_lpt_dac.copy dac in
-  t.audio <-
-    Some
-      { mix = Dos_audio.create ~channels ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
-        fm = Dos_opl_synth.create t.opl ~tick:(cycle / fm_cycles);
-        fm_next = cycle / fm_cycles * fm_cycles;
-        psg = Option.map psg t.tandy;
-        lpt_copy = Option.map lpt t.lpt };
-  Option.iter (fun sb -> Dos_sb.on_output sb (fun at -> render_audio t ~until:at)) t.sb
+  let a =
+    { mix = Dos_audio.create ~channels ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
+      fm = Dos_opl_synth.create t.opl ~tick:(cycle / fm_cycles);
+      fm_next = cycle / fm_cycles * fm_cycles;
+      psg = Option.map psg t.tandy;
+      lpt_copy = Option.map lpt t.lpt;
+      gus_copy = Option.map (fun g -> Dos_gus.listen g ~hz:(cpu_hz t) ~cycle) t.gus;
+      gus_level = None }
+  in
+  t.audio <- Some a;
+  (* The GUS's DMA and the DSP's bytes both run by themselves, and each
+     makes the sound up to its own cycle before it changes: the GUS's
+     events due by a DSP change run first, so neither renders past an
+     event of the other's that has not run. *)
+  Option.iter
+    (fun sb ->
+      Dos_sb.on_output sb (fun at ->
+          if gus_due t <= at then run_gus t ~cycle:at;
+          render_audio t ~until:at))
+    t.sb;
+  Option.iter
+    (fun g ->
+      Dos_gus.on_dram_write g (fun at ->
+          render_audio t ~until:at;
+          a.gus_level <- None))
+    t.gus
 
 (* A DSP event due by now runs at the start of the next step, with its
    own cycle: the samples stop short of it until then. *)
@@ -655,6 +739,7 @@ let take_audio t ~cycle =
   | None -> None
   | Some a ->
     let until = match t.sb with None -> cycle | Some sb -> min cycle (Dos_sb.due_at sb) in
+    let until = match t.gus with None -> until | Some g -> min until (Dos_gus.due_at g ~hz:(cpu_hz t)) in
     render_audio t ~until;
     Some (Dos_audio.take a.mix)
 
@@ -768,6 +853,46 @@ let lpt_port_out t p v =
     wrote d (fun d -> Dos_lpt_dac.write_control d ~drain:(lpt_drain t) v)
   | Some _ | None -> false
 
+(* 240h-24Fh and 340h-347h: the GUS (RFC 0008). An access first runs the
+   card's events up to now; a 3X5 write, which writes a register, first
+   makes the sound so far, then copies the card again for the listener.
+   Every access may move the IRQ line. *)
+let gus_low_ports = 0x10
+let gus_high_offset = 0x100
+let gus_high_ports = 0x08
+
+let gus_port p =
+  let base = Dos_gus.base_port in
+  (p >= base && p < base + gus_low_ports)
+  || (p >= base + gus_high_offset && p < base + gus_high_offset + gus_high_ports)
+
+let gus_port_in t p =
+  match t.gus with
+  | Some g when gus_port p ->
+    pull_gus t g ~now:t.now;
+    let v = Dos_gus.port_in g p in
+    follow_gus_line t g;
+    v
+  | Some _ | None -> None
+
+let gus_port_out t p v =
+  match t.gus with
+  | Some g when gus_port p ->
+    pull_gus t g ~now:t.now;
+    (* only a write that can change the sound renders up to now and takes
+       the copy again: a sample upload by 43h, 44h and 3X7 does neither *)
+    let retake = p = Dos_gus.data_high_port && Dos_gus.sound_register g in
+    if retake then catch_up_audio t;
+    let taken = Dos_gus.port_out g ~now:t.now p v in
+    follow_gus_line t g;
+    (match t.audio with
+     | Some a when retake ->
+       a.gus_copy <- Some (Dos_gus.listen g ~hz:(cpu_hz t) ~cycle:t.now);
+       a.gus_level <- None
+     | Some _ | None -> ());
+    taken
+  | Some _ | None -> false
+
 (* 두 번째 DMA 제어기는 SB16 카드에만 있다(Dos_sb.dma16). 없으면 그
    포트들은 아무도 받지 않는다. *)
 let dma2_port_in t p =
@@ -794,6 +919,9 @@ let port_in t p =
   | Some v -> v
   | None ->
   match lpt_port_in t (p land 0xffff) with
+  | Some v -> v
+  | None ->
+  match gus_port_in t (p land 0xffff) with
   | Some v -> v
   | None ->
   match mpu_port_in t (p land 0xffff) with
@@ -874,6 +1002,7 @@ let port_out t p v =
   else if sb_port_out t (p land 0xffff) v then ()
   else if tandy_port_out t (p land 0xffff) v then ()
   else if lpt_port_out t (p land 0xffff) v then ()
+  else if gus_port_out t (p land 0xffff) v then ()
   else begin
   mpu_port_out t (p land 0xffff) v;
   match fm_alias t (p land 0xffff) with
@@ -1007,6 +1136,8 @@ let write_state w t =
         opl_t2_count; opl_t1_at; opl_t2_at; opl_t1_exp; opl_t2_exp; opl; pit2; mpu;
         tandy = _ (* an end record: Dos_snapshot writes it after the mouse *);
         lpt = _ (* likewise *);
+        gus = _ (* not saved yet: RFC 0008 stage 6d writes it as end record tag 3 *);
+        gus_line = _ (* the card's line *);
         audio = _ (* an observer, not machine state *) } = t
   in
   let put what r v = C.put w ~what r v in
