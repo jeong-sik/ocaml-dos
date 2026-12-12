@@ -298,6 +298,11 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
   정체성(F000:FFFE)은 그대로라, 설치 프로그램에서 Tandy 소리를 고르는 게임만
   이 칩을 쓴다. SB16 과 함께 꽂을 수 없다(SB16 의 두 번째 DMA 제어기도 C0h 를
   쓴다)
+- **병렬 포트 DAC**(`--lpt-dac covox|disney`, 기본은 뺌, RFC 0008): LPT1
+  (378h-37Ah)에 꽂고 BDA 0040:0008 에 378h 를 둔다. Covox 는 378h 에 쓴 바이트가
+  바로 소리다. Disney Sound Source 는 37Ah bit 3 이 1 에서 0 으로 내릴 때 378h 의
+  바이트를 16칸 FIFO 에 넣고 7kHz 로 뺀다. 379h bit 6 이 가득 참이다. 소리 크기는
+  SB 의 8비트 표본과 같다
 - **PIT 채널 2**: 모드 0~5, 카운터 래치, 1·2바이트 접근, BCD. 포트 0x61
   의 bit 0 이 GATE, bit 5 가 OUT 이다. 채널 2 를 모드 0 으로 걸고 bit 5
   를 기다리는 지연 루프가 끝난다. 읽기-되돌림 명령(0x43, bit 7-6 = 11)
@@ -561,9 +566,10 @@ dune exec --root . bin/dosboot.exe -- --com KOEI.COM --mount ... --steps 0 \
 `--sound-blaster` 는 카드를 꽂는다 — 게임 설정에서 Sound Blaster
 (220h, IRQ 7, DMA 1)를 고를 때 쓴다. `--sb-model pro2` 는 SB Pro 2 를,
 `--sb-model 16` 은 SB16(16비트 DMA 5)을 꽂는다. `--tandy-sound` 는 C0h·C1h 에
-Tandy·PCjr 의 3음 칩을 꽂는다. SB16 과 함께 주면 오류로 끝난다.
+Tandy·PCjr 의 3음 칩을 꽂는다. SB16 과 함께 주면 오류로 끝난다. `--lpt-dac covox`
+나 `--lpt-dac disney` 는 LPT1 에 Covox 나 Disney Sound Source 를 꽂는다.
 
-`--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib)·OPL3, Tandy 3음 소리를
+`--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib)·OPL3, Tandy 3음, 병렬 포트 DAC 소리를
 WAV(49716Hz, 16비트 모노)로 쓴다(RFC 0006). `--stereo` 를 함께 주면 왼쪽·오른쪽
 두 채널로 쓴다(RFC 0008). 모노 표본은 두 채널의 평균이라, 양쪽이 같은 소리는
 스테레오의 한쪽과 같은 값이다. 표본 하나는 그 구간 CPU
@@ -648,7 +654,8 @@ dune build --root . --profile release
   `--state` 로 이어 할 때는 상태 파일에 든 기계를 쓰므로 이 옵션이 필요 없다.
   `--sb-model pro2` 는 SB 2.0 대신 SB Pro 2(OPL3, 스테레오)를, `--sb-model 16` 은
   SB16(16비트 표본, DMA 5)을 꽂는다. `--tandy-sound` 는 Tandy·PCjr 의 3음 칩을
-  더 꽂는다(SB16 과는 함께 쓸 수 없다).
+  더 꽂는다(SB16 과는 함께 쓸 수 없다). `--lpt-dac covox|disney` 는 LPT1 에 Covox 나
+  Disney Sound Source 를 더 꽂는다.
 - `--cpu 286|386` 은 CPU 모델을 고른다(`dosboot --cpu` 와 같다). 기본은 286
   이다. 386 이 필요한 게임은 `--cpu 386` 없이 시작하면 첫 386 명령에서
   `Cpu86_state.Unsupported` 예외로 죽는다. `--state` 로 이어 할 때는 상태
@@ -786,9 +793,9 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
   프로그램은 이 둘이 늘 일치한다.
 - 8087 코프로세서가 없다.
 - 소리는 PC 스피커, Sound Blaster 8비트 PCM(직접 DAC 10h, DMA)과 ADPCM
-  2·2.6·4비트(RFC 0008), SB Pro 2 의 스테레오 PCM, OPL2·OPL3, Tandy 3음만 낸다(`dosboot
-  --audio-out`, `dosplay --audio-cmd`). OPL 의 CSM 모드는 없다. DAC 값과 OPL
-  합성기 상태는 스냅숏에 들지 않는다. 되살린 DSP 는 80h(쉼)에서 시작한다.
+  2·2.6·4비트(RFC 0008), SB Pro 2 의 스테레오 PCM, OPL2·OPL3, Tandy 3음, Covox·Disney Sound Source 만 낸다(`dosboot
+  --audio-out`, `dosplay --audio-cmd`). OPL 의 CSM 모드는 없다. SB 의 DAC 값과
+  OPL 합성기 상태는 스냅숏에 들지 않는다. 되살린 DSP 는 80h(쉼)에서 시작한다.
   SB 2.0 은 ADPCM 해독 상태도 담지 않아서, 되살린 ADPCM 흐름은 다음 참조
   바이트까지 값이 어긋난다. 참조 바이트는 새 전송 명령(75h·77h·17h·7Dh·7Fh·1Fh)만
   보낸다. SB Pro 2 는 해독 상태와 스테레오 좌우 순번을 담는다. 울리던 OPL 음은 다음
@@ -807,9 +814,9 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_dma` | 8237 DMA 컨트롤러 — 장치가 메모리의 어느 바이트를 언제 가져가는가. 두 번째 컨트롤러(채널 4-7, 포트 C0h-DEh)는 워드를 옮긴다(RFC 0008) |
 | `Dos_sb` | Sound Blaster 2.0·Pro 2·16 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, 8·16비트 IRQ, DAC 값(8·16비트 표본, ADPCM 해독), 스테레오 좌우 순번. SB16 은 두 번째 DMA 제어기를 가진다 |
 | `Dos_sb_mixer` | SB Pro 2 의 CT1345 와 SB16 의 CT1745 믹서 — 레지스터 읽기·쓰기, 리셋 값, DAC 와 FM 에 곱할 볼륨 |
-| `Dos_lpt_dac` | 병렬 포트 DAC — Covox(쓴 바이트가 DAC 값)와 Disney Sound Source(제어 bit 3 이 내릴 때, 곧 17번 핀이 오를 때 16칸 FIFO 에 넣고 7kHz 로 뺀다, 상태 bit 6 은 가득 참). 빠짐 격자, 산술로 당기기와 하나씩 빼기, 장치 기록. 아직 포트에 잇지 않는다 |
+| `Dos_lpt_dac` | 병렬 포트 DAC — Covox(쓴 바이트가 DAC 값)와 Disney Sound Source(제어 bit 3 이 내릴 때, 곧 17번 핀이 오를 때 16칸 FIFO 에 넣고 7kHz 로 뺀다, 상태 bit 6 은 가득 참). 빠짐 격자, 산술로 당기기와 하나씩 빼기, 장치 기록. `Dos_ports` 가 378h-37Ah 에 잇고 스냅숏 끝 기록 태그 2 에 담는다 |
 | `Dos_sn76496` | Tandy·PCjr 의 3음 칩 SN76496 — 레지스터 쓰기, 톤·잡음 카운터와 LFSR, 감쇠, 틱 격자, 산술로 당기기와 한 틱씩 걷기. `Dos_ports` 가 C0h·C1h 에 잇고 스냅숏 끝 기록 태그 1 에 담는다 |
-| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. Tandy 3음(`Dos_sn76496`)은 `Dos_ports` 가 원천으로 더하고 C0h·C1h 쓰기 앞에서 그때까지를 표본으로 만든다 |
+| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. Tandy 3음(`Dos_sn76496`)과 병렬 포트 DAC(`Dos_lpt_dac`)는 `Dos_ports` 가 원천으로 더하고 C0h·C1h, 378h·37Ah 쓰기 앞에서 그때까지를 표본으로 만든다 |
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
 | `Dos_opl_tables` | OPL2 의 고정 수 — 로그 사인·지수 표, 배수, 키 스케일 레벨, 엔벨로프 속도 |

@@ -120,10 +120,21 @@ val plug_tandy_sound : t -> Dos_sn76496.t option -> unit
     C0h 를 쓴다). 기계를 만들 때와 스냅숏을 되살릴 때 부른다. 소리를 켠
     뒤에 부르면 [Invalid_argument] 다(듣는 쪽 사본이 옛 칩에 남는다). *)
 
-val tandy_sound_in_time : t -> cycle:int -> bool
-(** 칩이 포트 쪽 시각과 [cycle](CPU 사이클) 가운데 이른 쪽의 칩 틱을 넘어
-    세지 않았는지. 칩이 없으면 [true]. 넘어 센 칩은 다음 쓰기나 소리를 켤 때
-    [Invalid_argument] 를 낸다. 스냅숏이 저장과 되살리기 때 묻는다. *)
+val lpt_dac : t -> Dos_lpt_dac.t option
+(** LPT1(378h-37Ah)의 DAC. 기계 상태라 스냅숏의 끝 기록(태그 2)에 든다. *)
+
+val plug_lpt_dac : t -> Dos_lpt_dac.t option -> unit
+(** DAC 를 꽂거나 뺀다. 꽂으면 378h·37Ah 쓰기와 378h-37Ah 읽기를 DAC
+    ({!Dos_lpt_dac})에 넘긴다. 379h 쓰기는 받지 않는다. 기계를 만들 때와
+    스냅숏을 되살릴 때 부른다. 소리를 켠 뒤에 부르면 [Invalid_argument]
+    다. *)
+
+val pulled_in_time : t -> cycle:int -> bool
+(** 포트에 접근할 때만 당기는 장치(Tandy 칩, Disney 의 FIFO)가 포트 쪽
+    시각과 [cycle](CPU 사이클) 가운데 이른 쪽을 넘어 세지 않았는지. 장치가
+    없으면 [true]. 넘어 센 Tandy 칩은 다음 쓰기나 소리를 켤 때, 넘어 센
+    FIFO 는 다음 37Ah 쓰기나 379h 읽기 때 [Invalid_argument] 를 낸다.
+    스냅숏이 저장과 되살리기 때 묻는다. *)
 
 val opl : t -> Dos_opl.t
 (** FM 칩의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도
@@ -154,8 +165,8 @@ val speaker_on : t -> bool
 (** {1 Sound (RFC 0006)} *)
 
 val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> unit
-(** Samples the PC speaker, the Sound Blaster's DACs, the FM chip and the
-    Tandy chip from [cycle] on, [rate] frames a second, [Mono] unless [channels] says
+(** Samples the PC speaker, the Sound Blaster's DACs, the FM chip, the
+    Tandy chip and the parallel-port DAC from [cycle] on, [rate] frames a second, [Mono] unless [channels] says
     otherwise ({!Dos_audio.channels}). The port side's own time is not
     touched: a snapshot is the same with sound on or off. A port access
     that changes the speaker, an FM data write, a mixer write and a DSP
@@ -167,7 +178,13 @@ val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> 
     [cycle]'s chip sample ({!Dos_opl_synth.create}). The Tandy chip is
     heard through a copy pulled to [cycle] and walked tick by tick; a
     write to C0h or C1h first turns the time before it into samples, then
-    copies the chip again. Its level goes on both sides. *)
+    copies the chip again. Its level goes on both sides. The parallel-port
+    DAC is heard the same way, through a copy whose waiting samples drain
+    where they would have: a write to 378h or 37Ah makes the sound so far
+    and copies the DAC again. A
+    Disney's copy moves at each 7 kHz drain while samples wait behind its
+    front. Its level is an 8-bit SB sample's, on both sides, outside the
+    Sound Blaster's mixer. *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The frames not taken yet ({!Dos_audio.take}), up to

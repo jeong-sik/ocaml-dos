@@ -79,6 +79,8 @@ type audio = {
   mutable fm_next : int;   (** FM 칩의 다음 표본이 시작하는 사이클 *)
   mutable psg : Dos_sn76496.t option;
   (** [tandy] 의 사본. 렌더가 한 틱씩 걷고, 칩에 쓸 때마다 다시 베낀다 *)
+  mutable lpt_copy : Dos_lpt_dac.t option;
+  (** [lpt] 의 사본. 렌더가 빠짐마다 걷고, 378h·37Ah 에 쓸 때마다 다시 베낀다 *)
 }
 
 type t = {
@@ -121,6 +123,8 @@ type t = {
   mutable mpu : Dos_mpu401.t option;    (** 330h 의 MPU-401. 스냅숏이 꽂고 뺀다 *)
   mutable tandy : Dos_sn76496.t option;
   (** C0h·C1h 의 Tandy·PCjr 3음 칩. 스냅숏의 끝 기록이 꽂고 뺀다 *)
+  mutable lpt : Dos_lpt_dac.t option;
+  (** LPT1(378h-37Ah)의 DAC. 스냅숏의 끝 기록이 꽂고 뺀다 *)
   mutable audio : audio option;
 }
 
@@ -216,6 +220,7 @@ let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
     opl = Dos_opl.create ~chip:(opl_chip sound_blaster) ();
     mpu = (if mpu401 then Some (Dos_mpu401.create ()) else None);
     tandy = None;
+    lpt = None;
     audio = None;
   }
 
@@ -447,12 +452,27 @@ let plug_tandy_sound t chip =
   if Option.is_some t.audio then invalid_arg "Dos_ports.plug_tandy_sound: sound is on";
   t.tandy <- chip
 
-(* A write counts the chip up to the port side's time, and sound starts
-   at the CPU's: a chip that has counted past either cannot go on. *)
-let tandy_sound_in_time t ~cycle =
-  match t.tandy with
-  | None -> true
-  | Some chip -> Dos_sn76496.tick chip <= Dos_sn76496.ticks_by ~speed:t.speed (min cycle t.now)
+let lpt_dac t = t.lpt
+
+let plug_lpt_dac t dac =
+  if Option.is_some t.audio then invalid_arg "Dos_ports.plug_lpt_dac: sound is on";
+  t.lpt <- dac
+
+(* A port access counts a pulled device up to the port side's time, and
+   sound starts at the CPU's: a device that has counted past either
+   cannot go on. *)
+let pulled_in_time t ~cycle =
+  let by = min cycle t.now in
+  let tandy_ok =
+    match t.tandy with
+    | None -> true
+    | Some chip -> Dos_sn76496.tick chip <= Dos_sn76496.ticks_by ~speed:t.speed by
+  and lpt_ok =
+    match t.lpt with
+    | None -> true
+    | Some dac -> Dos_lpt_dac.drained dac <= Dos_lpt_dac.drains_by ~cpu_hz:(cpu_hz t) by
+  in
+  tandy_ok && lpt_ok
 let opl t = t.opl
 
 (* Sound Blaster 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
@@ -557,6 +577,18 @@ let render_audio t ~until =
         done;
         (Dos_sn76496.level g, next ())
     in
+    (* the parallel-port DAC's copy moves only while samples wait behind
+       its front; then it holds until a write copies the DAC again *)
+    let lpt c =
+      match a.lpt_copy with
+      | None -> (0, max_int)
+      | Some g ->
+        let next () = Dos_lpt_dac.drain_cycle ~cpu_hz:(cpu_hz t) (Dos_lpt_dac.drained g + 1) in
+        while Dos_lpt_dac.waiting g && next () <= c do
+          Dos_lpt_dac.step g
+        done;
+        (Dos_audio.sb_level (Dos_lpt_dac.output g), if Dos_lpt_dac.waiting g then next () else max_int)
+    in
     Dos_audio.render a.mix ~until (fun c ->
         (* the FM chip makes a sample at each of its ticks and holds it
            until the next; a tick's sample sees every register written by
@@ -570,9 +602,11 @@ let render_audio t ~until =
         let dac_l, dac_r, dac_next = sb c in
         let fm_left, fm_right = Dos_opl_synth.output a.fm in
         let psg_level, psg_next = psg c in
-        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + psg_level,
-          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + psg_level,
-          min (min (min next dac_next) a.fm_next) psg_next ))
+        let lpt_level, lpt_next = lpt c in
+        let both = psg_level + lpt_level in
+        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + both,
+          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + both,
+          min (min (min (min next dac_next) a.fm_next) psg_next) lpt_next ))
 
 let catch_up_audio t = render_audio t ~until:t.now
 
@@ -602,12 +636,16 @@ let start_audio ?(channels = Dos_audio.Mono) t ~rate ~cycle =
     Dos_sn76496.pull g ~tick:(Dos_sn76496.ticks_by ~speed:t.speed cycle);
     g
   in
+  (* The DAC's copy needs no pull: at most 15 samples wait, and the
+     render's walk drains them where they would have drained. *)
+  let lpt dac = Dos_lpt_dac.copy dac in
   t.audio <-
     Some
       { mix = Dos_audio.create ~channels ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
         fm = Dos_opl_synth.create t.opl ~tick:(cycle / fm_cycles);
         fm_next = cycle / fm_cycles * fm_cycles;
-        psg = Option.map psg t.tandy };
+        psg = Option.map psg t.tandy;
+        lpt_copy = Option.map lpt t.lpt };
   Option.iter (fun sb -> Dos_sb.on_output sb (fun at -> render_audio t ~until:at)) t.sb
 
 (* A DSP event due by now runs at the start of the next step, with its
@@ -704,6 +742,32 @@ let tandy_port_out t p v =
     true
   | Some _ | None -> false
 
+(* 378h-37Ah: the parallel-port DAC (RFC 0008). A write to the data or
+   control port makes the sound so far, then copies the DAC for the
+   listener; a control write and a status read count the Disney's drains
+   up to now. 379h takes no writes. *)
+let lpt_drain t = Dos_lpt_dac.drains_by ~cpu_hz:(cpu_hz t) t.now
+
+let lpt_port_in t p =
+  match t.lpt with
+  | Some d when p = Dos_lpt_dac.data_port -> Some (Dos_lpt_dac.read_data d)
+  | Some d when p = Dos_lpt_dac.status_port -> Some (Dos_lpt_dac.status d ~drain:(lpt_drain t))
+  | Some d when p = Dos_lpt_dac.control_port -> Some (Dos_lpt_dac.read_control d)
+  | Some _ | None -> None
+
+let lpt_port_out t p v =
+  let wrote d write =
+    catch_up_audio t;
+    write d;
+    Option.iter (fun a -> a.lpt_copy <- Some (Dos_lpt_dac.copy d)) t.audio;
+    true
+  in
+  match t.lpt with
+  | Some d when p = Dos_lpt_dac.data_port -> wrote d (fun d -> Dos_lpt_dac.write_data d v)
+  | Some d when p = Dos_lpt_dac.control_port ->
+    wrote d (fun d -> Dos_lpt_dac.write_control d ~drain:(lpt_drain t) v)
+  | Some _ | None -> false
+
 (* 두 번째 DMA 제어기는 SB16 카드에만 있다(Dos_sb.dma16). 없으면 그
    포트들은 아무도 받지 않는다. *)
 let dma2_port_in t p =
@@ -727,6 +791,9 @@ let port_in t p =
   | Some v -> v
   | None ->
   match sb_port_in t (p land 0xffff) with
+  | Some v -> v
+  | None ->
+  match lpt_port_in t (p land 0xffff) with
   | Some v -> v
   | None ->
   match mpu_port_in t (p land 0xffff) with
@@ -806,6 +873,7 @@ let port_out t p v =
   else if dma2_port_out t p v then ()
   else if sb_port_out t (p land 0xffff) v then ()
   else if tandy_port_out t (p land 0xffff) v then ()
+  else if lpt_port_out t (p land 0xffff) v then ()
   else begin
   mpu_port_out t (p land 0xffff) v;
   match fm_alias t (p land 0xffff) with
@@ -938,6 +1006,7 @@ let write_state w t =
         mode_control; cmos; opl_reg; opl_t1_count;
         opl_t2_count; opl_t1_at; opl_t2_at; opl_t1_exp; opl_t2_exp; opl; pit2; mpu;
         tandy = _ (* an end record: Dos_snapshot writes it after the mouse *);
+        lpt = _ (* likewise *);
         audio = _ (* an observer, not machine state *) } = t
   in
   let put what r v = C.put w ~what r v in
