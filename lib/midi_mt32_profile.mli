@@ -73,3 +73,7 @@ val equal : t -> t -> bool
 val timbre_cell_max : t -> int -> int
 (** The maximum of byte 0-255 of a padded timbre: the common maxima, the
     partial maxima four times, then 0 for the padding. *)
+
+val save : Midi_state_io.sink -> t -> unit
+val load : Midi_state_io.source -> t
+(** What {!save} wrote, refused as {!make} refuses. *)

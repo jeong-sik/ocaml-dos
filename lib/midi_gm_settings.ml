@@ -54,3 +54,15 @@ let event t (e : Midi_parser.event) =
     C.set_bend t.channel.(channel) value;
     false
   | Sysex s -> sysex t s
+
+(* ---------- snapshot ---------- *)
+
+module Io = Midi_state_io
+
+let save (o : Io.sink) t =
+  o.put_int ~what:"GM master volume" ~lo:0 ~hi:full_volume t.master_volume;
+  Array.iter (C.save o) t.channel
+
+let load (i : Io.source) =
+  let master_volume = i.get_int ~what:"GM master volume" ~lo:0 ~hi:full_volume in
+  { channel = Array.init channels (fun _ -> C.load i); master_volume }

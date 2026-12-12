@@ -82,3 +82,27 @@ let timbre_cell_max t k =
   if k < common_size then Char.code t.timbre_max.[k]
   else if k < timbre_size then Char.code t.timbre_max.[common_size + ((k - common_size) mod partial_size)]
   else 0
+
+(* ---------- snapshot ---------- *)
+
+module Io = Midi_state_io
+
+let tables t =
+  [ t.rhythm_setup; t.reserve; t.pan; t.programs; t.rhythm_max; t.patch_max; t.system_max; t.timbre_max ]
+
+let save (o : Io.sink) t = List.iter o.put_string (tables t)
+
+let load (i : Io.source) =
+  let get = i.get_string in
+  (* in the order [tables] lists them *)
+  let rhythm_setup = get () in
+  let reserve = get () in
+  let pan = get () in
+  let programs = get () in
+  let rhythm_max = get () in
+  let patch_max = get () in
+  let system_max = get () in
+  let timbre_max = get () in
+  match make ~rhythm_setup ~reserve ~pan ~programs ~rhythm_max ~patch_max ~system_max ~timbre_max with
+  | Ok t -> t
+  | Error e -> i.fail ("MT-32 profile: " ^ error_message e)

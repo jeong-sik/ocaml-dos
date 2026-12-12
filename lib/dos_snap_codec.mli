@@ -66,3 +66,8 @@ val fill_int_array : reader -> what:string -> range -> int array -> unit
     is {!Invalid}. *)
 
 val fill_bytes : reader -> Bytes.t -> unit
+
+val midi_sink : writer -> Midi_state_io.sink
+val midi_source : reader -> Midi_state_io.source
+(** The same primitives as the MIDI settings write and read them
+    ({!Midi_settings.save}). *)

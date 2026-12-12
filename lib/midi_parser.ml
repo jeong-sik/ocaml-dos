@@ -138,3 +138,85 @@ let feed t b =
   if b >= first_real_time then None
   else if b >= first_status then status_byte t b
   else data_byte t b
+
+let copy t =
+  let sysex = Buffer.create sysex_capacity in
+  Buffer.add_buffer sysex t.sysex;
+  { t with sysex }
+
+(* ---------- snapshot ---------- *)
+
+module Io = Midi_state_io
+
+let last_channel_status = first_system - 1
+let data_top = 0x7F
+let status_of_byte b = { kind = kind_of_status b; channel = b land channel_mask }
+
+let byte_of_status { kind; channel } =
+  let high =
+    match kind with
+    | Off -> 0x8
+    | On -> 0x9
+    | Key_press -> 0xA
+    | Controller -> 0xB
+    | Program_change -> 0xC
+    | Chan_press -> 0xD
+    | Bend -> 0xE
+  in
+  (high lsl kind_shift) lor channel
+
+(* state tags *)
+let ready = 0
+let second = 1
+let exclusive = 2
+let too_long = 3
+
+let save (o : Io.sink) t =
+  (match t.running with
+   | None -> Io.put_bool o false
+   | Some st ->
+     Io.put_bool o true;
+     o.put_byte ~what:"MIDI running status" ~lo:first_status ~hi:last_channel_status (byte_of_status st));
+  let tag what = o.put_byte ~what:"MIDI parser state" ~lo:ready ~hi:too_long what in
+  (match t.state with
+   | Ready -> tag ready
+   | Second (_, d1) ->
+     (* the status is the running status: a status byte leaves Second *)
+     tag second;
+     o.put_byte ~what:"MIDI first data byte" ~lo:0 ~hi:data_top d1
+   | Exclusive ->
+     tag exclusive;
+     o.put_string (Buffer.contents t.sysex)
+   | Too_long -> tag too_long);
+  o.put_int ~what:"MIDI dropped SysEx" ~lo:0 ~hi:max_int t.dropped
+
+let load (i : Io.source) =
+  let running =
+    if Io.get_bool i then
+      Some (status_of_byte (i.get_byte ~what:"MIDI running status" ~lo:first_status ~hi:last_channel_status))
+    else None
+  in
+  let t = create () in
+  t.running <- running;
+  let tag = i.get_byte ~what:"MIDI parser state" ~lo:ready ~hi:too_long in
+  t.state <-
+    (if tag = ready then Ready
+     else if tag = second then begin
+       let d1 = i.get_byte ~what:"MIDI first data byte" ~lo:0 ~hi:data_top in
+       match running with
+       | Some st when two_data_bytes st.kind -> Second (st, d1)
+       | Some _ | None -> i.fail "a MIDI data byte waits for a second under no two-byte status"
+     end
+     else if tag = exclusive then begin
+       let s = i.get_string () in
+       if String.length s > sysex_limit || String.exists (fun c -> Char.code c > data_top) s then
+         i.fail "a MIDI system exclusive message in progress is not 7-bit data within the limit";
+       Buffer.add_string t.sysex s;
+       Exclusive
+     end
+     else Too_long);
+  (match (t.state, running) with
+   | (Exclusive | Too_long), Some _ -> i.fail "running status inside a MIDI system exclusive message"
+   | (Exclusive | Too_long | Ready | Second _), _ -> ());
+  t.dropped <- i.get_int ~what:"MIDI dropped SysEx" ~lo:0 ~hi:max_int;
+  t

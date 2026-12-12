@@ -75,3 +75,9 @@ val reset_all_controllers : t -> unit
 
 val power_on : t -> unit
 (** Back to the power-on settings (a GM System On message). *)
+
+val save : Midi_state_io.sink -> t -> unit
+(** Every setting above. *)
+
+val load : Midi_state_io.source -> t
+(** What {!save} wrote; a value outside its range is refused. *)

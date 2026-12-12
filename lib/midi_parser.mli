@@ -55,3 +55,15 @@ val feed : t -> int -> event option
 val dropped_sysex : t -> int
 (** How many system exclusive messages were dropped so far: too long, or
     cut off before F7h. *)
+
+val copy : t -> t
+
+val save : Midi_state_io.sink -> t -> unit
+(** What the next bytes are read under: the running status, a first
+    data byte waiting for its second, a system exclusive message in
+    progress, and {!dropped_sysex}. *)
+
+val load : Midi_state_io.source -> t
+(** What {!save} wrote. A first data byte under no two-byte status, a
+    system exclusive message past {!sysex_limit} or with a byte of 80h
+    or more, or running status inside one, is refused. *)

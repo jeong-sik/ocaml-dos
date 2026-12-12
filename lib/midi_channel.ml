@@ -149,3 +149,44 @@ let bend_cents_q8 t = ((t.bend - bend_centre) * bend_range_cents t * q8) asr ben
 
 let tuning_cents_q8 t =
   (t.coarse * cents_per_semitone * q8) + (((t.fine - fine_centre) * fine_q8_num) asr fine_q8_shift)
+
+(* ---------- snapshot ---------- *)
+
+module Io = Midi_state_io
+
+let data_top = 0x7F
+let fourteen_top = 16383
+let coarse_lo = -coarse_zero
+let coarse_hi = data_top - coarse_zero
+
+(* The selected parameter follows from CC101 and CC100 unless an NRPN was
+   chosen since: only that is kept. *)
+let save (o : Io.sink) t =
+  let byte what v = o.put_byte ~what ~lo:0 ~hi:data_top v in
+  Array.iter (byte "MIDI controller") t.ctl;
+  byte "MIDI program" t.program;
+  byte "MIDI bank" t.bank;
+  byte "MIDI pressure" t.pressure;
+  Array.iter (byte "MIDI key pressure") t.key_press;
+  o.put_int ~what:"MIDI pitch bend" ~lo:0 ~hi:fourteen_top t.bend;
+  Io.put_bool o (match t.selected with Nrpn -> true | Nothing | Rpn _ -> false);
+  byte "MIDI bend range" t.range_semitones;
+  byte "MIDI bend range cents" t.range_cents;
+  o.put_int ~what:"MIDI fine tuning" ~lo:0 ~hi:fourteen_top t.fine;
+  o.put_int ~what:"MIDI coarse tuning" ~lo:coarse_lo ~hi:coarse_hi t.coarse
+
+let load (i : Io.source) =
+  let byte what = i.get_byte ~what ~lo:0 ~hi:data_top in
+  let t = create () in
+  Array.iteri (fun c _ -> t.ctl.(c) <- byte "MIDI controller") t.ctl;
+  t.program <- byte "MIDI program";
+  t.bank <- byte "MIDI bank";
+  t.pressure <- byte "MIDI pressure";
+  Array.iteri (fun k _ -> t.key_press.(k) <- byte "MIDI key pressure") t.key_press;
+  t.bend <- i.get_int ~what:"MIDI pitch bend" ~lo:0 ~hi:fourteen_top;
+  if Io.get_bool i then t.selected <- Nrpn else select_rpn t;
+  t.range_semitones <- byte "MIDI bend range";
+  t.range_cents <- byte "MIDI bend range cents";
+  t.fine <- i.get_int ~what:"MIDI fine tuning" ~lo:0 ~hi:fourteen_top;
+  t.coarse <- i.get_int ~what:"MIDI coarse tuning" ~lo:coarse_lo ~hi:coarse_hi;
+  t

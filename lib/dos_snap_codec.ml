@@ -98,3 +98,18 @@ let fill_bytes r dst =
   Bytes.blit_string s 0 dst 0 (String.length s)
 
 let end_of_input r = if remaining r <> 0 then fail "trailing data in snapshot"
+
+let midi_sink w =
+  {
+    Midi_state_io.put_int = (fun ~what ~lo ~hi n -> put w ~what (range lo hi) n);
+    put_byte = (fun ~what ~lo ~hi n -> put_u8 w ~what (range lo hi) n);
+    put_string = put_string w;
+  }
+
+let midi_source r =
+  {
+    Midi_state_io.get_int = (fun ~what ~lo ~hi -> get r ~what (range lo hi));
+    get_byte = (fun ~what ~lo ~hi -> get_u8 r ~what (range lo hi));
+    get_string = (fun () -> get_string r);
+    fail = (fun message -> fail message);
+  }

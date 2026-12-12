@@ -30,3 +30,6 @@ val master_volume : t -> int
 
 val event : t -> Midi_parser.event -> bool
 (** What the message sets; [true] when it was a GM System On. *)
+
+val save : Midi_state_io.sink -> t -> unit
+val load : Midi_state_io.source -> t

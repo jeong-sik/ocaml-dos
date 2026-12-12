@@ -217,3 +217,40 @@ let event t (e : Midi_parser.event) =
   | Program { channel; program = n } -> each channel (fun part -> ignore (program t ~part n))
   | Pitch_bend { channel; value } -> each channel (fun part -> bend t ~part value)
   | Sysex s -> ignore (sysex t s)
+
+(* ---------- snapshot ---------- *)
+
+module Io = Midi_state_io
+
+(* The volume and the system values follow from memory ([sync]), so only
+   the rest is kept. A bend is kept as the offset it gave: the bender
+   range may have changed since. A 7-bit range is the most memory holds. *)
+let bend_limit = -((-bend_centre * midi_top * bend_semitone) asr bend_bits)
+let rpn_top = 0xFFFF
+
+let save (o : Io.sink) t =
+  Mem.save o t.memory;
+  Array.iter
+    (fun p ->
+      o.put_byte ~what:"MT-32 expression" ~lo:0 ~hi:percent p.controls.expression;
+      o.put_byte ~what:"MT-32 modulation" ~lo:0 ~hi:midi_top p.controls.modulation;
+      o.put_int ~what:"MT-32 bend" ~lo:(-bend_limit) ~hi:bend_limit p.controls.bend;
+      Io.put_bool o p.pedal;
+      o.put_int ~what:"MT-32 RPN" ~lo:0 ~hi:rpn_top p.rpn;
+      Io.put_bool o p.nrpn)
+    t.parts
+
+let load (i : Io.source) =
+  let memory = Mem.load i in
+  let part _ =
+    let expression = i.get_byte ~what:"MT-32 expression" ~lo:0 ~hi:percent in
+    let modulation = i.get_byte ~what:"MT-32 modulation" ~lo:0 ~hi:midi_top in
+    let bend = i.get_int ~what:"MT-32 bend" ~lo:(-bend_limit) ~hi:bend_limit in
+    let pedal = Io.get_bool i in
+    let rpn = i.get_int ~what:"MT-32 RPN" ~lo:0 ~hi:rpn_top in
+    let nrpn = Io.get_bool i in
+    { controls = { volume = 0; expression; modulation; bend }; pedal; rpn; nrpn }
+  in
+  let t = { memory; parts = Array.init Mem.part_count part; system = { master_volume = 0; master_tune = 0 } } in
+  sync t;
+  t
