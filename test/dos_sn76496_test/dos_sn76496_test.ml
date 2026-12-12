@@ -1,10 +1,10 @@
-(* RFC 0008 stage 4: the SN76496 on its own. Silent at power-on; each
+(* RFC 0008 stage 4a: the SN76496 on its own. Silent at power-on; each
    attenuation step 2dB; a tone of period p flips every p ticks, 0 counting
    as 400h, and a new period does not restart the counter; the noise
    shifts every 32, 64, 128 ticks or twice tone 2's period, periodic noise
    a pulse every 15 shifts and white noise a 32767-shift sequence, reset by
-   a control write; the tick grid; counting by arithmetic gives the chip
-   ticking one by one gives; and the snapshot record. *)
+   a control write; the tick grid; a chip counted by arithmetic is the
+   chip counted one tick at a time; and the snapshot record. *)
 
 module P = Dos_sn76496
 module C = Dos_snap_codec
@@ -166,7 +166,10 @@ let test_white_noise () =
   ignore (noise_bits chip ~shift:32 50);
   send chip [ 0x9F; noise_byte 0 ];
   send chip [ noise_byte 4 ];
-  check "so does one between other writes" (noise_bits chip ~shift:32 200 = Array.sub bits 0 200)
+  check "so does one between other writes" (noise_bits chip ~shift:32 200 = Array.sub bits 0 200);
+  let chip = only 3 in
+  send chip [ noise_byte 0; 0x04 ];
+  check "a byte with bit 7 clear writes the noise control" (noise_bits chip ~shift:32 200 = Array.sub bits 0 200)
 
 let test_tick_grid () =
   let second = Dos_ports.speed_hz Dos_ports.pc_speed in
@@ -245,7 +248,7 @@ let test_copy () =
   check "the chip keeps its bytes" (bytes_of chip = before)
 
 (* A record written field by field: power-on unless a field is given. *)
-let crafted ?(att = 15) ?(selected = 0) ?(count = 0) ?(lfsr = 0x10000) () =
+let crafted ?(att = 15) ?(noise = 0) ?(selected = 0) ?(count = 0) ?(noise_count = 0) ?(lfsr = 0x10000) () =
   let w = C.writer () in
   for _ = 1 to 3 do
     C.put w ~what:"period" C.any 0
@@ -254,12 +257,13 @@ let crafted ?(att = 15) ?(selected = 0) ?(count = 0) ?(lfsr = 0x10000) () =
   for _ = 1 to 3 do
     C.put_u8 w ~what:"attenuation" C.byte 15
   done;
-  C.put_u8 w ~what:"noise" C.byte 0;
+  C.put_u8 w ~what:"noise" C.byte noise;
   C.put_u8 w ~what:"selected" C.byte selected;
   C.put w ~what:"count" C.any count;
-  for _ = 1 to 3 do
+  for _ = 1 to 2 do
     C.put w ~what:"count" C.any 0
   done;
+  C.put w ~what:"count" C.any noise_count;
   for _ = 1 to 3 do
     C.put_bool w false
   done;
@@ -291,7 +295,29 @@ let test_state () =
   check "attenuation 16 is refused" (refused (crafted ~att:16 ()));
   check "register 8 is refused" (refused (crafted ~selected:8 ()));
   check "a tone count past 400h is refused" (refused (crafted ~count:0x401 ()));
-  check "a noise register past 17 bits is refused" (refused (crafted ~lfsr:0x20000 ()))
+  check "a noise register past 17 bits is refused" (refused (crafted ~lfsr:0x20000 ()));
+  check "a noise count of 800h reads" (not (refused (crafted ~noise_count:0x800 ())));
+  check "a noise count past 800h is refused" (refused (crafted ~noise_count:0x801 ()));
+  (* control 3 with tone 2 at period 0: the noise counts from 800h *)
+  let chip = P.create () in
+  send chip (period_bytes 2 0 @ [ noise_byte 3 ]);
+  P.pull chip ~tick:10;
+  check "a chip counting the noise from 800h saves and reads" (bytes_of (load (bytes_of chip)) = bytes_of chip);
+  (* records no chip reaches still pull as they step, in either mode *)
+  List.iter
+    (fun lfsr ->
+      List.iter
+        (fun noise ->
+          let a = load (crafted ~noise ~lfsr ()) and b = load (crafted ~noise ~lfsr ()) in
+          let n = 1_000_003 in
+          P.pull a ~tick:n;
+          for _ = 1 to n do
+            P.step b
+          done;
+          check (Printf.sprintf "shift register %05Xh, control %d: pulled as stepped" lfsr noise)
+            (bytes_of a = bytes_of b))
+        [ 0; 4; 3; 7 ])
+    [ 0; 1; 2; 3; 0x15555; 0x1FFFF ]
 
 let () =
   test_power_on ();

@@ -11,6 +11,7 @@ let register_shift = 4
 let register_mask = 0x7
 let low_bits = 0xF
 let high_data = 0x3F
+let high_data_shift = 4
 let period_high = 0x3F0
 
 type register = Period of int | Attenuation of int | Noise_control
@@ -36,10 +37,11 @@ let white_bit = 0x4
 
 (* The shift register: a new bit enters at bit 16, the output is bit 0;
    white noise feeds back bit 2 XOR bit 3, periodic noise bit 2. From any
-   value a run returns, after at most two shifts, to a cycle of
-   [white_cycle] or [periodic_cycle] shifts (or of one, from 0): bits 2-16
-   are a maximal 15-bit register for white noise and a 15-bit ring for
-   periodic noise, and bits 1-0 only delay its output. *)
+   17-bit value a run is, after at most two shifts, on a cycle whose
+   length divides [white_cycle] or [periodic_cycle]: bits 2-16 are a
+   maximal 15-bit register for white noise (0 stays 0) and a 15-bit ring
+   for periodic noise, and bits 1-0 only delay its output. So a run of
+   [2 + k x cycle + r] shifts ends where [2 + r] does. *)
 let lfsr_reset = 0x10000
 let lfsr_max = 0x1FFFF
 let feedback_tap = 0x04
@@ -154,7 +156,7 @@ let write t ~tick v =
   | Period c ->
     t.period_regs.(c) <-
       (if selects then (t.period_regs.(c) land period_high) lor (v land low_bits)
-       else (t.period_regs.(c) land low_bits) lor ((v land high_data) lsl register_shift))
+       else (t.period_regs.(c) land low_bits) lor ((v land high_data) lsl high_data_shift))
   | Attenuation c -> t.attenuation.(c) <- v land low_bits
   | Noise_control ->
     t.noise <- v land low_bits;

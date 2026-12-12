@@ -31,9 +31,12 @@
 
     {b Power-on.} Attenuations at 15 (silent), periods and noise control
     0, counters 0, outputs 0, the shift register at its reset value, tone
-    0's period selected. The chip itself powers on with no attenuation; a
-    Tandy's or PCjr's BIOS silences it before a game runs, and this
-    machine has no such BIOS.
+    0's period selected. MAME's chip resets with no attenuation, and with
+    a noise period of 0 (a shift every tick) until the noise control is
+    first written; here the noise control 0 gives 32 ticks from the
+    start. A Tandy's or PCjr's BIOS is taken to silence the chip before a
+    game runs (RFC 0008: to be checked), and this machine has no such
+    BIOS.
 
     {b Time.} The chip is machine state: its counters run whether sound is
     on or not. They move only when asked ({!pull}), by arithmetic, so a
@@ -73,7 +76,7 @@ val write : t -> tick:int -> int -> unit
 
 val channel_full : int
 (** A voice's level with no attenuation: 7FFFh / 4, so the four voices
-    together fill the 16-bit range. *)
+    together fill the positive half of the 16-bit range. *)
 
 val level : t -> int
 (** The sum of the levels of the voices whose output is 1. *)
@@ -85,5 +88,6 @@ val write_state : Dos_snap_codec.writer -> t -> unit
     tone outputs, the shift register and the tick. *)
 
 val read_state : Dos_snap_codec.reader -> t -> unit
-(** Overwrites [t]. Raises [Dos_snap_codec.Invalid] on a value no chip
-    holds. *)
+(** Overwrites [t]. Raises [Dos_snap_codec.Invalid] on a value outside
+    its field's range. A value in range that no chip reaches (a shift
+    register of 0, say) still counts as {!pull} and {!step} agree. *)
