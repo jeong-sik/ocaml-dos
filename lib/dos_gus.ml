@@ -19,13 +19,17 @@ let word_mask = 0xFFFF
 let byte_bits = 8
 let unreadable = word_mask
 
-(* 2X0: bit 3 lets the IRQ (and DMA) latches drive the bus *)
+(* 2X0: bit 3 enables the IRQ and DMA latches; the model gates only the
+   IRQ line with it, the DMA runs without. The board comes up with 0Bh
+   (DOSBox-staging), the latches on as ULTRINIT leaves them. *)
 let latches_bit = 0x08
+let power_on_mix = 0x0B
 
 (* 2X6 *)
 let timer1_irq = 0x04
 let timer2_irq = 0x08
 let dma_irq = 0x80
+let status_bits = timer1_irq lor timer2_irq lor dma_irq
 
 (* 2X8 reads; 2X9 writes, taken while the 2X8 latch holds 04h *)
 let timer1_expired = 0x40
@@ -41,9 +45,11 @@ let clear_bit = 0x80
 (* 3X2: 32 voices *)
 let voice_mask = 0x1F
 
-(* global registers *)
+(* the registers 3X3 selects: the voices' 00h-0Dh, read at 80h-8Dh; 0Eh,
+   read at 8Eh; 8Fh, read only; the globals read and write at one number *)
 let reg_active_voices = 0x0E
-let reg_active_voices_read = 0x8E
+let reg_read_offset = 0x80
+let reg_irq_source = 0x8F
 let reg_dma_control = 0x41
 let reg_dma_address = 0x42
 let reg_dram_low = 0x43
@@ -133,14 +139,16 @@ let new_timer us =
     expired = false }
 
 let create () =
-  { dram = Bytes.make dram_bytes '\000'; mix = 0; status = 0; command = 0; voice = 0; select = 0;
+  { dram = Bytes.make dram_bytes '\000'; mix = power_on_mix; status = 0; command = 0; voice = 0; select = 0;
     low = 0; dram_address = 0; dma_control = 0; dma_flag = false; dma_position = 0;
     dma_running = false; dma_start = 0; dma_slots = 0; timer_control = 0;
     timer1 = new_timer timer1_us; timer2 = new_timer timer2_us; sampling = 0; reset = 0;
     voices = min_voices }
 
-(* [c * num / den] rounded up, for any [c] whose [(c mod den) * num] fits *)
+(* [c * num / den] rounded up and down, for any [c] whose
+   [(c mod den) * num] fits *)
 let mul_div_up c ~num ~den = (c / den * num) + (((c mod den * num) + den - 1) / den)
+let mul_div c ~num ~den = (c / den * num) + (c mod den * num / den)
 
 let tick_cycle ~hz tm k = tm.start + mul_div_up k ~num:(tm.us * hz) ~den:us_per_second
 let expiry ~hz tm = tick_cycle ~hz tm (tm.before + tm.length)
@@ -170,10 +178,13 @@ let expire t tm ~enable ~irq =
   if not tm.masked then tm.expired <- true;
   if t.timer_control land enable <> 0 then t.status <- t.status lor irq
 
+(* bit 7 is "Clear Timer IRQ" (SDK): the expired flags and the timers'
+   IRQ status, as MAME does; DOSBox-staging clears only the flags *)
 let timer_data t ~now v =
   if v land clear_bit <> 0 then begin
     t.timer1.expired <- false;
-    t.timer2.expired <- false
+    t.timer2.expired <- false;
+    t.status <- t.status land lnot (timer1_irq lor timer2_irq)
   end
   else begin
     t.timer1.masked <- v land mask1_bit <> 0;
@@ -196,8 +207,8 @@ let stop_timer tm =
   tm.expired <- false
 
 (* What a master reset (4Ch bit 0 low) sets: every GF1 register, as at
-   power-on (DOSBox-staging [Gus::Reset]). The DRAM keeps its bytes and the
-   board's mix control its value. *)
+   power-on. The DRAM keeps its bytes and the board's mix control its
+   value. *)
 let master_reset t =
   t.status <- 0;
   t.command <- 0;
@@ -217,49 +228,80 @@ let master_reset t =
 
 (* ---------- registers ---------- *)
 
+type register =
+  | Voice_register of int  (* 00h-0Dh *)
+  | Active_voices
+  | Irq_source
+  | Dma_control
+  | Dma_address
+  | Dram_low
+  | Dram_high
+  | Timer_control
+  | Timer1_count
+  | Timer2_count
+  | Sampling
+  | Reset
+  | Other  (* 48h and 4Bh, which do nothing here, and the undefined ones *)
+
+let globals =
+  [ (reg_dma_control, Dma_control); (reg_dma_address, Dma_address); (reg_dram_low, Dram_low);
+    (reg_dram_high, Dram_high); (reg_timer_control, Timer_control);
+    (reg_timer1_count, Timer1_count); (reg_timer2_count, Timer2_count);
+    (reg_sampling, Sampling); (reg_reset, Reset) ]
+
+let register ~reading s =
+  let voice = if reading then s - reg_read_offset else s in
+  if voice >= 0 && voice < reg_active_voices then Voice_register voice
+  else if voice = reg_active_voices then Active_voices
+  else if reading && s = reg_irq_source then Irq_source
+  else Option.value (List.assoc_opt s globals) ~default:Other
+
 let write_register t ~now value =
   let high = value lsr byte_bits in
-  match t.select with
-  | r when r = reg_active_voices ->
-    t.voices <- max min_voices (min max_voices ((high land voices_field) + 1))
-  | r when r = reg_dma_control ->
+  match register ~reading:false t.select with
+  | Active_voices -> t.voices <- max min_voices (min max_voices ((high land voices_field) + 1))
+  | Dma_control ->
+    (* a write takes the terminal count flag down (MAME) *)
     t.dma_control <- high;
+    t.dma_flag <- false;
     t.dma_running <- high land dma_enable <> 0;
     t.dma_start <- now;
     t.dma_slots <- 0
-  | r when r = reg_dma_address -> t.dma_position <- value lsl dma_address_shift land dram_mask
-  | r when r = reg_dram_low -> t.dram_address <- t.dram_address land lnot word_mask lor value
-  | r when r = reg_dram_high ->
+  | Dma_address -> t.dma_position <- value lsl dma_address_shift land dram_mask
+  | Dram_low -> t.dram_address <- t.dram_address land lnot word_mask lor value
+  | Dram_high ->
     t.dram_address <- t.dram_address land word_mask lor ((high land dram_high_mask) lsl dram_high_shift)
-  | r when r = reg_timer_control ->
+  | Timer_control ->
     t.timer_control <- high;
     if high land timer1_irq_enable = 0 then t.status <- t.status land lnot timer1_irq;
     if high land timer2_irq_enable = 0 then t.status <- t.status land lnot timer2_irq
-  | r when r = reg_timer1_count -> t.timer1.count <- high
-  | r when r = reg_timer2_count -> t.timer2.count <- high
-  | r when r = reg_sampling -> t.sampling <- high
-  | r when r = reg_reset ->
+  | Timer1_count -> t.timer1.count <- high
+  | Timer2_count -> t.timer2.count <- high
+  | Sampling -> t.sampling <- high
+  | Reset ->
     t.reset <- high land reset_mask;
     if high land reset_run = 0 then master_reset t
-  | _ -> () (* the voices' registers (stage 6b), 48h, 4Bh and the undefined ones *)
+  | Voice_register _ -> () (* stage 6b *)
+  | Irq_source | Other -> ()
 
 (* The register's 16 bits as 3X4 and 3X5 read them; [clear] for a 3X5 read,
-   which takes 41h's terminal count flag. *)
+   which takes 41h's terminal count flag (MAME). *)
 let read_register t ~clear =
   let high v = v lsl byte_bits in
-  match t.select with
-  | r when r = reg_dma_control ->
+  match register ~reading:true t.select with
+  | Dma_control ->
     let v = t.dma_control land lnot dma_tc_flag lor (if t.dma_flag then dma_tc_flag else 0) in
     if clear then begin
       t.dma_flag <- false;
       t.status <- t.status land lnot dma_irq
     end;
     high v
-  | r when r = reg_timer_control -> high t.timer_control
-  | r when r = reg_sampling -> high (t.sampling land lnot sampling_flag)
-  | r when r = reg_reset -> high t.reset
-  | r when r = reg_active_voices_read -> high ((t.voices - 1) lor voices_read_bits)
-  | _ -> unreadable
+  | Timer_control -> high t.timer_control
+  | Sampling -> high (t.sampling land lnot sampling_flag)
+  | Reset -> high t.reset
+  | Active_voices -> high ((t.voices - 1) lor voices_read_bits)
+  | Voice_register _ | Irq_source -> unreadable (* stage 6b *)
+  | Dma_address | Dram_low | Dram_high | Timer1_count | Timer2_count | Other -> unreadable
 
 (* ---------- ports ---------- *)
 
@@ -329,9 +371,20 @@ let advance t ~hz ~now ~dma ~mem =
     | Dos_dma.No_data { terminal } -> dma_unit t ~to_card:false ~terminal 0
   done
 
+(* In counts, not cycles: a crafted count turned into cycles could wrap.
+   [tick_cycle tm k <= cycle] is [k <= floor ((cycle - start) / tick)]. *)
 let in_time t ~hz ~cycle =
-  let timer tm = (not tm.running) || tick_cycle ~hz tm tm.before <= cycle in
-  timer t.timer1 && timer t.timer2 && ((not t.dma_running) || slot_cycle ~hz t t.dma_slots <= cycle)
+  let timer tm =
+    (not tm.running)
+    || (tm.start <= cycle
+        && tm.before <= mul_div (cycle - tm.start) ~num:us_per_second ~den:(tm.us * hz))
+  in
+  let dma =
+    (not t.dma_running)
+    || (t.dma_start <= cycle
+        && t.dma_slots <= mul_div (cycle - t.dma_start) ~num:dma_max_hz ~den:(dma_divisor t * hz))
+  in
+  timer t.timer1 && timer t.timer2 && dma
 
 (* ---------- snapshot ---------- *)
 
@@ -386,6 +439,7 @@ let read_state r =
   let u8 what range = C.get_u8 r ~what range in
   t.mix <- u8 "GUS mix control" C.byte;
   t.status <- u8 "GUS IRQ status" C.byte;
+  if t.status land lnot status_bits <> 0 then C.fail "GUS IRQ status bits that cannot be set";
   t.command <- u8 "GUS timer command" C.byte;
   t.voice <- u8 "GUS voice" voice_r;
   t.select <- u8 "GUS register" C.byte;

@@ -11,15 +11,18 @@
 
     Ports, at base 240h:
     - 240h (2X0) mix control, write-only. Bit 3 enables the IRQ and DMA
-      latches: the card's IRQ line stays low without it (DOSBox-staging).
+      latches; the model gates only the IRQ line with it (DOSBox-staging),
+      the DMA runs without. The board comes up with 0Bh, the latches on as
+      ULTRINIT leaves them (DOSBox-staging's power-on value).
     - 246h (2X6) IRQ status, read-only: bit 2 timer 1, bit 3 timer 2, bit
       7 DMA terminal count.
     - 248h (2X8) timer status on reads (bit 6 timer 1 expired, bit 5
       timer 2, bit 7 either), an AdLib-style command latch on writes.
     - 249h (2X9) timer data, write-only, taken only while the latch holds
       04h ("Writing a 4 here selects the timer stuff"): bit 0 and 1 start
-      timer 1 and 2, bit 6 and 5 mask their expired flags, bit 7 clears
-      both flags and ignores the rest.
+      timer 1 and 2, bit 6 and 5 mask their expired flags (the IRQ still
+      comes, DOSBox-staging), bit 7 ("Clear Timer IRQ") clears both flags
+      and the timers' IRQ status bits (MAME) and ignores the rest.
     - 342h (3X2) voice select, 343h (3X3) register select, 344h (3X4) data
       low byte, 345h (3X5) data high byte, 347h (3X7) the DRAM byte at the
       address 43h and 44h hold.
@@ -28,7 +31,9 @@
     the write to 3X5 writes the latched low byte with it (DOSBox-staging).
     A word OUT to 3X4 is that pair. 3X4 reads the low byte of a register
     and 3X5 the high byte; an 8-bit register is the high byte. Reading
-    41h through 3X5 clears its terminal count flag.
+    41h through 3X5 clears its terminal count flag and IRQ status bit 7,
+    and writing 41h clears the flag (MAME). The registers the SDK does
+    not mark readable read FFh (MAME).
 
     The IRQ line is high while the IRQ status is not zero, the mix control
     has enabled the latches and 4Ch bit 2 enables the GF1's IRQs (the SDK:
@@ -43,8 +48,8 @@
 type t
 
 val create : unit -> t
-(** Power-on: DRAM zero, every register zero, 14 voices, the GF1 held in
-    reset (4Ch reads 0), nothing running. *)
+(** Power-on: DRAM zero, the mix control 0Bh, every other register zero,
+    14 voices, the GF1 held in reset (4Ch reads 0), nothing running. *)
 
 (** {1 Ports} *)
 
@@ -104,7 +109,8 @@ val advance : t -> hz:int -> now:int -> dma:Dos_dma.byte Dos_dma.t -> mem:Bytes.
 
 val in_time : t -> hz:int -> cycle:int -> bool
 (** No timer or DMA started after [cycle] or has run an event past it.
-    {!Dos_snapshot} refuses a card that has. *)
+    {!Dos_snapshot} refuses a card that has. It compares counts, so a
+    crafted count does not wrap into the past. *)
 
 (** {1 Snapshot} *)
 
@@ -114,4 +120,5 @@ val write_state : Dos_snap_codec.writer -> t -> unit
 
 val read_state : Dos_snap_codec.reader -> t
 (** A new card from what {!write_state} wrote; a value outside its field's
-    range is {!Dos_snap_codec.Invalid}. *)
+    range, or an IRQ status bit no source sets, is
+    {!Dos_snap_codec.Invalid}. *)

@@ -97,7 +97,15 @@ let test_power_on () =
   check "MIDI 3X0 is not taken" (G.port_in g (G.base_port + 0x100) = None);
   check "the DRAM is zero" (List.for_all (fun a -> G.dram_byte g a = 0) [ 0; 1; 0x7FFFF; 0xFFFFF ]);
   check "no IRQ" (not (G.irq_line g));
-  check_int "nothing runs" (G.due_at g ~hz) max_int
+  check_int "nothing runs" (G.due_at g ~hz) max_int;
+  (* the board comes up with its latches on: 4Ch alone opens the line *)
+  reg8 g r_reset running;
+  reg8 g r_count1 0xFF;
+  reg8 g r_timers 0x04;
+  out g G.timer_control_port 0x04;
+  out g G.timer_data_port 0x01;
+  advance g (G.due_at g ~hz);
+  check "power-on latches: the line" (G.irq_line g)
 
 let test_probe () =
   let g = G.create () in
@@ -198,18 +206,24 @@ let test_timers () =
   check_int "45h off clears 2X6" (inp g G.irq_status_port) 0;
   check "the line falls" (not (G.irq_line g));
   check_int "2X8 keeps its flags" (inp g G.timer_control_port) 0xC0;
+  reg8 g r_timers 0x04;
+  advance g (at 5_001);
+  check "the line again" (G.irq_line g);
   out g G.timer_data_port 0x80;
-  check_int "2X9 bit 7 clears them" (inp g G.timer_control_port) 0;
-  check_int "and the timer runs on" (G.due_at g ~hz) (at 5_001);
+  check_int "2X9 bit 7 clears the flags" (inp g G.timer_control_port) 0;
+  check_int "and the timer IRQ" (inp g G.irq_status_port) 0;
+  check "the line falls" (not (G.irq_line g));
+  reg8 g r_timers 0;
+  check_int "and the timer runs on" (G.due_at g ~hz) (at 5_002);
   (* a new count waits for the next expiry *)
   reg8 g r_count1 0xFE;
-  check_int "this period keeps its 16 ticks" (G.due_at g ~hz) (at 5_001);
-  advance g (at 5_001);
-  check_int "the next is 2 ticks" (G.due_at g ~hz) (expiry ~start ~us:80 ((16 * 5_001) + 2));
+  check_int "this period keeps its 16 ticks" (G.due_at g ~hz) (at 5_002);
+  advance g (at 5_002);
+  check_int "the next is 2 ticks" (G.due_at g ~hz) (expiry ~start ~us:80 ((16 * 5_002) + 2));
   (* masked: no flag, the IRQ still comes *)
   reg8 g r_timers 0x04;
   out g G.timer_data_port 0x80;
-  out g ~now:(at 5_001) G.timer_data_port 0x41;
+  out g ~now:(at 5_002) G.timer_data_port 0x41;
   advance g (G.due_at g ~hz);
   check_int "masked: no 2X8 flag" (inp g G.timer_control_port) 0;
   check_int "masked: 2X6 still" (inp g G.irq_status_port) 0x04;
@@ -309,6 +323,13 @@ let test_dma () =
   check_int "read once, gone" (read8 g r_dma) 0x21;
   check_int "2X6 cleared" (inp g G.irq_status_port) 0;
   check "the line falls" (not (G.irq_line g));
+  (* a new upload starts without the last one's flag *)
+  let ((g, dma) as card) = upload ~n:4 ~start () in
+  go card (slot ~start ~div:1 4);
+  program dma ~addr:src ~n:4 ();
+  reg8 g ~now:(slot ~start ~div:1 4) r_dma 0x21;
+  out g G.select_port r_dma;
+  check_int "writing 41h takes the flag down" (inp g G.data_high_port) 0x21;
   (* without 41h bit 5 the flag sets, the IRQ does not *)
   let ((g, _) as card) = upload ~control:0x01 ~n:4 ~start () in
   go card (slot ~start ~div:1 4);
@@ -375,6 +396,7 @@ let set_u8 s i v = let b = Bytes.of_string s in Bytes.set_uint8 b i v; Bytes.to_
 let set_int s i v = let b = Bytes.of_string s in Bytes.set_int64_be b i (Int64.of_int v); Bytes.to_string b
 
 (* offsets in the record *)
+let at_status = 1
 let at_voice = 3
 let at_timer1_length = 60
 let at_reset = 99
@@ -418,6 +440,8 @@ let test_state () =
   check "13 voices are refused" (invalid (set_u8 s at_voices 13));
   check "33 voices are refused" (invalid (set_u8 s at_voices 33));
   check "a short DRAM is refused" (invalid (set_int s at_dram (G.dram_bytes - 1)));
+  check "a voice IRQ bit in 2X6 is refused" (invalid (set_u8 s at_status 0x20));
+  check "a timer and DMA 2X6 is read" (not (invalid (set_u8 s at_status 0x8C)));
   check_int "the DRAM's length where the offsets say" (Int64.to_int (String.get_int64_be s at_dram)) G.dram_bytes;
   (* in time *)
   let g = ready () in
@@ -433,7 +457,47 @@ let test_state () =
   reg8 g ~now:50 r_dma 0x01;
   G.advance g ~hz ~now:(slot ~start:50 ~div:1 3) ~dma ~mem;
   check "DMA slots past the cycle" (not (G.in_time g ~hz ~cycle:(slot ~start:50 ~div:1 3 - 1)));
-  check "DMA slots up to the cycle" (G.in_time g ~hz ~cycle:(slot ~start:50 ~div:1 3))
+  check "DMA slots up to the cycle" (G.in_time g ~hz ~cycle:(slot ~start:50 ~div:1 3));
+  (* crafted counts far past any cycle: refused, not wrapped into the past *)
+  let s = bytes_of g in
+  let at_dma_slots = 33 and at_timer1_start = 44 and at_timer1_running = 43 and at_timer1_ticks = 52 in
+  let far = 1 lsl 61 in
+  check "2^61 DMA slots are not in time" (not (G.in_time (read (set_int s at_dma_slots far)) ~hz ~cycle:0));
+  let running = set_u8 s at_timer1_running 1 in
+  check "a timer starting at max_int is not in time"
+    (not (G.in_time (read (set_int running at_timer1_start (max_int - 1_000))) ~hz ~cycle:0));
+  (* 2^56 ticks of 80us at 4.77 MHz: a count whose cycle wraps negative *)
+  check "2^56 timer ticks are not in time"
+    (not (G.in_time (read (set_int (set_int running at_timer1_start 0) at_timer1_ticks (1 lsl 56))) ~hz
+            ~cycle:1_000_000_000))
+
+(* One advance to a far cycle and many small ones end on the same card. *)
+let test_pull_grain () =
+  let mem = Bytes.init 0x100000 (fun i -> Char.chr ((i * 13) land 0xFF)) in
+  let make () =
+    let g = ready () in
+    let dma = Dos_dma.create () in
+    program dma ~addr:0x30000 ~n:40_000 ();
+    reg8 g r_count1 0x37;
+    reg8 g r_count2 0xA0;
+    reg8 g r_timers 0x0C;
+    out g G.timer_control_port 0x04;
+    out g ~now:11 G.timer_data_port 0x03;
+    reg16 g r_dma_address 0x0800;
+    reg8 g ~now:29 r_dma 0x39;
+    (g, dma)
+  in
+  let until = 2_000_000 in
+  let once, d1 = make () in
+  G.advance once ~hz ~now:until ~dma:d1 ~mem;
+  let often, d2 = make () in
+  let st = Random.State.make [| 6 |] in
+  let c = ref 0 in
+  while !c < until do
+    c := min until (!c + 1 + Random.State.int st 5_000);
+    G.advance often ~hz ~now:!c ~dma:d2 ~mem
+  done;
+  check "one advance and many: the same card" (bytes_of once = bytes_of often)
 
 let () =
   test_power_on ();
@@ -443,6 +507,7 @@ let () =
   test_irq_gates ();
   test_dma ();
   test_state ();
+  test_pull_grain ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;
     exit 1
