@@ -145,8 +145,8 @@ val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> 
     touched: a snapshot is the same with sound on or off. A port access
     that changes the speaker, an FM data write, a mixer write and a DSP
     change at its own cycle first turn the time before it into samples.
-    An SB Pro 2's mixer scales its DACs and the FM chip, each side by
-    its own volume times the master ({!Dos_sb.dac_gains},
+    An SB Pro 2's or SB16's mixer scales its DACs and the FM chip, each
+    side by its own volume times the master ({!Dos_sb.dac_gains},
     {!Dos_sb.fm_gains}). The FM chip's synthesizer starts from the
     registers as they are, every envelope silent, its sample counter at
     [cycle]'s chip sample ({!Dos_opl_synth.create}). *)
