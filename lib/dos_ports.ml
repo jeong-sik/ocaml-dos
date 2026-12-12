@@ -489,10 +489,15 @@ let pull_gus t g ~now =
   Dos_gus.advance g ~hz:(cpu_hz t) ~now ~dma:t.dma ~mem:t.mem;
   follow_gus_line t g
 
+let gus_due t =
+  match t.gus with
+  | Some g -> Dos_gus.due_at g ~hz:(cpu_hz t)
+  | None -> max_int
+
 let run_gus t ~cycle =
   match t.gus with
-  | Some g when Dos_gus.due_at g ~hz:(cpu_hz t) <= cycle -> pull_gus t g ~now:cycle
-  | Some _ | None -> ()
+  | Some g -> pull_gus t g ~now:cycle
+  | None -> ()
 
 (* A port access counts a pulled device up to the port side's time, and
    sound starts at the CPU's: a device that has counted past either
@@ -717,7 +722,7 @@ let start_audio ?(channels = Dos_audio.Mono) t ~rate ~cycle =
   Option.iter
     (fun sb ->
       Dos_sb.on_output sb (fun at ->
-          run_gus t ~cycle:at;
+          if gus_due t <= at then run_gus t ~cycle:at;
           render_audio t ~until:at))
     t.sb;
   Option.iter
@@ -874,12 +879,14 @@ let gus_port_out t p v =
   match t.gus with
   | Some g when gus_port p ->
     pull_gus t g ~now:t.now;
-    let register = p = Dos_gus.data_high_port in
-    if register then catch_up_audio t;
+    (* only a write that can change the sound renders up to now and takes
+       the copy again: a sample upload by 43h, 44h and 3X7 does neither *)
+    let retake = p = Dos_gus.data_high_port && Dos_gus.sound_register g in
+    if retake then catch_up_audio t;
     let taken = Dos_gus.port_out g ~now:t.now p v in
     follow_gus_line t g;
     (match t.audio with
-     | Some a when register ->
+     | Some a when retake ->
        a.gus_copy <- Some (Dos_gus.listen g ~hz:(cpu_hz t) ~cycle:t.now);
        a.gus_level <- None
      | Some _ | None -> ());
@@ -1129,7 +1136,7 @@ let write_state w t =
         opl_t2_count; opl_t1_at; opl_t2_at; opl_t1_exp; opl_t2_exp; opl; pit2; mpu;
         tandy = _ (* an end record: Dos_snapshot writes it after the mouse *);
         lpt = _ (* likewise *);
-        gus = _ (* likewise *);
+        gus = _ (* not saved yet: RFC 0008 stage 6d writes it as end record tag 3 *);
         gus_line = _ (* the card's line *);
         audio = _ (* an observer, not machine state *) } = t
   in

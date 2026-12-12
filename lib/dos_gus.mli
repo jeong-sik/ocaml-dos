@@ -160,6 +160,12 @@ val frame : t -> unit
 val sounding : t -> bool
 (** 4Ch holds the GF1 out of reset (bit 0) and the DACs on (bit 1). *)
 
+val sound_register : t -> bool
+(** Whether a 3X5 write now, to the register 3X3 selects, can change what
+    the card plays: a voice register, 0Eh or 4Ch. The DMA, DRAM address,
+    timer and sampling registers cannot; their DRAM bytes reach the
+    listener through {!on_dram_write}. *)
+
 val level : t -> int * int
 (** The left and right levels the active voices sum to now
     ({!Dos_gus_voice.output}), zero unless {!sounding}. A stopped voice

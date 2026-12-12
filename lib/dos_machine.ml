@@ -309,6 +309,10 @@ let step_result t =
        IRR 은 한 비트다. *)
     if Dos_ports.irq0_due t.ports then Dos_pic.raise_irq pic Dos_pic.Timer;
     if Dos_ports.rtc_irq_due t.ports then Dos_pic.raise_irq pic Dos_pic.Rtc;
+    (* GUS 의 사건이 이 걸음에 왔는지는 DSP 를 돌리기 전에 본다. 소리를
+       켰으면 DSP 가 걸음 안에서 카드를 먼저 당긴다(Dos_ports.start_audio).
+       그 뒤에 보면 소리를 켠 기계만 카드를 걸음의 사이클까지 당기지 않는다. *)
+    let gus_due = Dos_ports.gus_due t.ports in
     let kbc = Dos_ports.kbc t.ports in
     if cyc >= Dos_kbc.ready_at kbc && Dos_kbc.latch kbc ~hz:(Dos_ports.cpu_hz t.ports) ~now:cyc then
       Dos_pic.raise_irq pic Dos_pic.Keyboard;
@@ -323,7 +327,7 @@ let step_result t =
      | Some _ | None -> ());
     (* GUS 의 타이머·DMA·음성 표시는 DSP 다음에 돈다. 소리를 켰으면 DSP 가
        소리를 바꾸기 전에 그때까지의 GUS 사건을 먼저 돌린다(Dos_ports). *)
-    Dos_ports.run_gus t.ports ~cycle:cyc;
+    if cyc >= gus_due then Dos_ports.run_gus t.ports ~cycle:cyc;
     (* 요청은 IF 가 켜지고, 마스크가 풀리고, 같거나 높은 줄이 EOI 를 받을
        때까지 IRR 에 남는다 — 버리면 임계구역이 긴 프로그램에서 시계가
        느려지고 키가 사라진다. 벡터가 0:0 이면 아무것도 넣지 않고, 그 줄은

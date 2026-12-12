@@ -464,6 +464,13 @@ let frame t =
 
 let sounding t = t.reset land reset_sound = reset_sound
 
+let sound_register t =
+  match register ~reading:false t.select with
+  | Voice_register _ | Active_voices | Reset -> true
+  | Dma_control | Dma_address | Dram_low | Dram_high | Timer_control | Timer1_count
+  | Timer2_count | Sampling | Irq_source | Other ->
+    false
+
 let level t =
   let left = ref 0 and right = ref 0 in
   if sounding t then
@@ -516,11 +523,11 @@ let advance t ~hz ~now ~dma ~mem =
   let to_card = t.dma_control land dma_from_card = 0 in
   while t.dma_running && slot_cycle ~hz t (t.dma_slots + 1) <= now do
     t.dma_slots <- t.dma_slots + 1;
+    let at = slot_cycle ~hz t t.dma_slots in
     match Dos_dma.pull dma ~mem Dos_dma.Channel3 with
     | Dos_dma.Masked -> ()
-    | Dos_dma.Data { value; terminal } ->
-      dma_unit t ~at:(slot_cycle ~hz t t.dma_slots) ~to_card ~terminal value
-    | Dos_dma.No_data { terminal } -> dma_unit t ~at:now ~to_card:false ~terminal 0
+    | Dos_dma.Data { value; terminal } -> dma_unit t ~at ~to_card ~terminal value
+    | Dos_dma.No_data { terminal } -> dma_unit t ~at ~to_card:false ~terminal 0
   done;
   run_frames t ~hz ~now
 

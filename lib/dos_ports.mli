@@ -138,10 +138,15 @@ val plug_gus : t -> Dos_gus.t option -> unit
     IRQ 5 다({!Dos_pic.Gus}): 선이 오르면 PIC 에 묻고, 내리면 CPU 가 아직 안
     받은 요청을 거둔다. 소리를 켠 뒤에 부르면 [Invalid_argument] 다. *)
 
+val gus_due : t -> int
+(** 카드의 다음 사건(타이머 만료, DMA 슬롯, 음성 표시가 서는 프레임)의
+    CPU 사이클. 카드가 없으면 [max_int]. *)
+
 val run_gus : t -> cycle:int -> unit
-(** 카드의 사건(타이머 만료, DMA 슬롯, 음성 표시가 서는 프레임)이
-    [cycle] 까지 왔으면 [cycle] 까지 돌리고 IRQ 선을 따른다. 기계가 명령마다
-    DSP 다음에 부른다. 사건이 없으면 아무것도 하지 않는다. *)
+(** 카드를 [cycle] 까지 돌리고 IRQ 선을 따른다. 카드가 없으면 아무것도
+    하지 않는다. 기계는 걸음의 처음에 {!gus_due} 를 읽고, 그 사이클이
+    걸음의 사이클까지 왔으면 DSP 다음에 부른다. 처음에 읽는 까닭은
+    {!start_audio} 에 있다. *)
 
 val pulled_in_time : t -> cycle:int -> bool
 (** 포트에 접근할 때만 당기는 장치(Tandy 칩, Disney 의 FIFO)가 포트 쪽
@@ -205,10 +210,14 @@ val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> 
     of the moment ({!Dos_gus.level}), each side scaled as the SB's 16-bit
     DAC, outside the SB's mixer. The copy shares the card's DRAM: a DMA
     unit or a 3X7 write first makes the sound up to its own cycle. A 3X5
-    write makes the sound so far, then copies the card again. A copy in
-    reset or with its DACs off is silent and not walked. The DSP's
-    changes and the GUS's events run in cycle order: before a DSP change
-    makes the sound up to its cycle, the GUS's events due by then run. *)
+    write to a voice register, 0Eh or 4Ch ({!Dos_gus.sound_register})
+    makes the sound so far, then copies the card again. A copy in reset
+    or with its DACs off is silent and not walked. The DSP's changes and
+    the GUS's events run in cycle order: before a DSP change makes the
+    sound up to its cycle, the GUS's events due by then run. That pull is
+    the one machine change sound makes, and it stays inside the step: the
+    step's own pull is decided by {!gus_due} read before the DSP runs, so
+    the card ends the step where it ends with sound off. *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The frames not taken yet ({!Dos_audio.take}), up to

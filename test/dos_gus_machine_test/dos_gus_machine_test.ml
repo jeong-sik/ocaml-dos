@@ -271,7 +271,17 @@ let test_line () =
   step_at (due ());
   check "asked again" (Dos_pic.requested pic Dos_pic.Gus);
   reg8 m r_reset 0x03;
-  check "4Ch bit 2 off drops the line and the ask" (not (Dos_pic.requested pic Dos_pic.Gus))
+  check "4Ch bit 2 off drops the line and the ask" (not (Dos_pic.requested pic Dos_pic.Gus));
+  (* no event due: a step does not pull the card *)
+  let m = gus_machine () in
+  Dos_machine.load_com m "\xEB\xFE";
+  advance m 0;
+  reg8 m r_reset running;
+  play m 0 ~from:0 ~until:5000 ~f:one ~vol:full ~pan:center ~control:loop;
+  let before = card_bytes m in
+  advance m 50_000;
+  ignore (Dos_machine.step m);
+  check "no event due: the step leaves the card as it was" (card_bytes m = before)
 
 (* A guest's IRQ 5 handler counts and clears each timer 1 expiry. The
    program: sti; jmp $. The handler at 110h: push ax; push dx; inc byte
@@ -402,14 +412,16 @@ let dsp_bytes () =
   (first, dsp_due m)
 
 (* [upload_at]: the cycle the upload starts; [steps s]: where the machine
-   steps after it, [s] the first unit's slot *)
-let order_run ~dsp ~sound ~bytes ~upload_at ~steps ~first ~e =
+   steps after it, [s] the first unit's slot; [moving]: voice 1 loops
+   meanwhile *)
+let order_run ?(moving = false) ~dsp ~sound ~bytes ~upload_at ~steps ~first ~e () =
   let m = gus_machine ?sound_blaster:(if dsp then Some Dos_sb.Sb2 else None) () in
   Dos_machine.load_com m "\xEB\xFE";
   advance m 0;
   if sound then Dos_ports.start_audio (ports m) ~rate ~cycle:0;
   reg8 m r_reset running;
   park m 0 ~at:dram_at;
+  if moving then play m 1 ~from:0 ~until:dram_at ~f:one ~vol:full ~pan:center ~control:loop;
   Bytes.fill m.Dos_state.mem gus_source units '\x40';
   advance m sb_at;
   if dsp then start_dsp m ~bytes;
@@ -424,7 +436,7 @@ let order_run ~dsp ~sound ~bytes ~upload_at ~steps ~first ~e =
       advance m (max p (Cpu86.cycles cpu));
       ignore (Dos_machine.step m))
     (steps s);
-  (m, s, take m ~cycle:(e + after_byte))
+  (m, s, take m ~cycle:(List.fold_left max (e + after_byte) (steps s)))
 
 let div_round a b = if a >= 0 then (a + (b / 2)) / b else -((-a + (b / 2)) / b)
 
@@ -456,7 +468,7 @@ let test_dsp_order () =
   let once _ = [ e + after_byte ] in
   let each s = List.sort compare [ s; e; e + after_byte ] in
   (* units before the DSP's byte *)
-  let go ~dsp ~sound ~steps = order_run ~dsp ~sound ~bytes:silent ~upload_at:(e - lead) ~steps ~first ~e in
+  let go ~dsp ~sound ~steps = order_run ~dsp ~sound ~bytes:silent ~upload_at:(e - lead) ~steps ~first ~e () in
   let m, s, with_dsp = go ~dsp:true ~sound:true ~steps:once in
   let _, _, alone = go ~dsp:false ~sound:true ~steps:once in
   let _, _, stepped = go ~dsp:true ~sound:true ~steps:each in
@@ -478,11 +490,34 @@ let test_dsp_order () =
   check "sound on or off: the same card" (card_bytes m = card_bytes off);
   check "sound on or off: the same machine" (Dos_snapshot.save m = Dos_snapshot.save off);
   (* units just after a DSP byte that changes the level *)
-  let go ~steps = order_run ~dsp:true ~sound:true ~bytes:swinging ~upload_at:(e - 4) ~steps ~first ~e in
+  let go ~steps = order_run ~dsp:true ~sound:true ~bytes:swinging ~upload_at:(e - 4) ~steps ~first ~e () in
   let _, s, once_after = go ~steps:once in
   let _, _, each_after = go ~steps:each in
   check "the units come after the DSP's byte" (s > e && s < e + after_byte);
-  check "after a DSP change: one step or one at each event, the same samples" (once_after = each_after)
+  check "after a DSP change: one step or one at each event, the same samples" (once_after = each_after);
+  (* A voice moving through the step, the step at each cycle of two
+     frames after the DSP's byte. With sound on the DSP's byte pulls the
+     card to [e] first; the step still pulls it to its own cycle, as with
+     sound off. *)
+  let card_at ~steps ~sound =
+    let m, _, _ =
+      order_run ~moving:true ~dsp:true ~sound ~bytes:silent ~upload_at:(e - lead) ~steps:(fun _ -> steps)
+        ~first ~e ()
+    in
+    card_bytes m
+  in
+  let differ steps =
+    List.length
+      (List.filter
+         (fun d -> card_at ~steps:(steps d) ~sound:true <> card_at ~steps:(steps d) ~sound:false)
+         (List.init (2 * frame_cycle 1) (fun i -> i + 1)))
+  in
+  check_int "a moving voice, the step anywhere in two frames after the DSP's byte: sound on or off, the same card"
+    (differ (fun d -> [ e + d ])) 0;
+  (* the units already run by a step before the byte: nothing of the
+     GUS's is due at it, and the DSP's byte leaves the card alone *)
+  check_int "nothing due at the DSP's byte: sound on or off, the same card"
+    (differ (fun d -> [ e - after_byte; e + d ])) 0
 
 (* Voices looping both ways over bytes a DMA upload brings, register
    writes along the way, the machine stepped in random strides. *)
@@ -537,6 +572,26 @@ let drive ~start ~every =
   if start <> None then keep (take m ~cycle:until);
   (m, samples (Buffer.to_bytes taken))
 
+(* 0Eh written while sound is on: the copy plays at the new rate from
+   the write, as a copy taken after the write does *)
+let test_active_retake () =
+  let go ~start =
+    let m = gus_machine () in
+    advance m 0;
+    if start = 0 then Dos_ports.start_audio (ports m) ~rate ~cycle:0;
+    for a = 0 to 127 do poke m (2000 + a) a done;
+    reg8 m r_reset running;
+    play m 0 ~from:2000 ~until:2127 ~f:one ~vol:full ~pan:center ~control:loop;
+    advance m (late - 10_000);
+    reg8 m r_voices (28 - 1);
+    advance m late;
+    if start = late then Dos_ports.start_audio (ports m) ~rate ~cycle:late;
+    take m ~cycle:(late + 50_000)
+  in
+  let from_0 = go ~start:0 and from_late = go ~start:late in
+  check "0Eh with sound on: the copy at the new rate, as one taken after"
+    (Array.length from_0 > k && Array.sub from_0 k (Array.length from_0 - k) = from_late)
+
 let test_late_start () =
   let m0, often = drive ~start:(Some 0) ~every:1 in
   let _, seldom = drive ~start:(Some 0) ~every:0 in
@@ -558,6 +613,7 @@ let () =
   test_sound ();
   test_take_stops ();
   test_dsp_order ();
+  test_active_retake ();
   test_late_start ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;
