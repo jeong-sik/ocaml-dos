@@ -43,9 +43,9 @@ val create : rate:int -> tick:int -> ?settings:Midi_settings.t -> device -> t
     negative, or if [settings] are not of [device]'s {!kind}. *)
 
 val settings : t -> Midi_settings.t option
-(** What the bytes so far left behind, shared with the module; [None]
-    for {!Silent}. An MT-32 has not yet applied what it holds in its
-    queue. *)
+(** A copy of what the bytes so far left behind; [None] for {!Silent}.
+    An MT-32 has not yet applied what it holds in its queue. Feeding the
+    copy does not reach the module. *)
 
 val rate : t -> int
 

@@ -171,7 +171,10 @@ let test_module name device bytes ~note ~off =
   let heard = play s in
   check (name ^ ": the note sounds") (List.exists (fun (l, r) -> l <> 0 || r <> 0) heard);
   check (name ^ ": started from the settings, the same samples") (play restored = heard);
-  check (name ^ ": at power-on instead, other samples") (play fresh <> heard)
+  check (name ^ ": at power-on instead, other samples") (play fresh <> heard);
+  let seen = save (settings_of s) in
+  feed (settings_of s) [ 0xC1; 9; 0xC3; 9 ];
+  check (name ^ ": feeding the settings it gave leaves the module's alone") (save (settings_of s) = seen)
 
 let test_kinds () =
   check "silent has no kind" (Midi_synth.kind Midi_synth.Silent = None);

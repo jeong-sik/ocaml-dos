@@ -50,10 +50,11 @@ let create ~rate ~tick ?settings device =
   { rate; parser; engine; left = 0; right = 0; clipped = 0 }
 
 let settings t =
+  let copy device = Some (Midi_settings.copy (Midi_settings.assemble t.parser device)) in
   match t.engine with
   | Silent_engine -> None
-  | Gm g -> Some (Midi_settings.assemble t.parser (Gm (Midi_gm.settings g)))
-  | La m -> Some (Midi_settings.assemble t.parser (La (Midi_mt32.settings m)))
+  | Gm g -> copy (Gm (Midi_gm.settings g))
+  | La m -> copy (La (Midi_mt32.settings m))
 
 let rate t = t.rate
 let left t = t.left
