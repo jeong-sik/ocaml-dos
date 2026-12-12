@@ -20,7 +20,7 @@
     meaning; a device that did not exist joins as a new model value or as
     a device record after the mouse (RFC 0008): a tag byte, then its state,
     in rising tag order, none for a device the machine lacks. Tag 1 is the
-    Tandy sound chip. Any other version is refused, and nothing reads an
+    Tandy sound chip, tag 2 the parallel-port DAC. Any other version is refused, and nothing reads an
     old one. The core digest is
     there to be shown — a core that changed a comment still reads the
     snapshot — and is never compared.
@@ -40,8 +40,8 @@ type error =
   | Corrupt of string
       (** The checksum, a value's range, or the consistency between values
           (EMS pages and mappings; a device record unknown, repeated or out
-          of order; the Tandy chip beside an SB16 or counted past the
-          machine's time) does not hold. *)
+          of order; the Tandy chip beside an SB16; the Tandy chip or the
+          Disney's FIFO counted past the machine's time) does not hold. *)
 
 val error_to_string : error -> string
 

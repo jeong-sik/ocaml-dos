@@ -128,7 +128,8 @@ let magic = "OCAML-DOS-SNAPSHOT\000"
    the same bytes as format 44; only the header's number differs.
    Format 45 also takes device records after the mouse (RFC 0008): a tag
    byte, then the device's state, tags rising, none for a device the
-   machine lacks. Tag 1 is the Tandy sound chip. A machine without them
+   machine lacks. Tag 1 is the Tandy sound chip, tag 2 the parallel-port
+   DAC. A machine without them
    writes the bytes it wrote before. *)
 let format_version = 45
 
@@ -248,8 +249,8 @@ let check_consistency t =
       Error "pending console bytes exceed the cooked line buffer"
     else if sb16_with_tandy t then
       Error "the Tandy chip and an SB16 both hold port C0h"
-    else if not (Dos_ports.tandy_sound_in_time t.ports ~cycle:(Cpu86.cycles t.cpu)) then
-      Error "the Tandy chip has counted past the machine's time"
+    else if not (Dos_ports.pulled_in_time t.ports ~cycle:(Cpu86.cycles t.cpu)) then
+      Error "a sound device has counted past the machine's time"
     else Ok ()
 
 (* ---------- device records ---------- *)
@@ -259,17 +260,17 @@ let check_consistency t =
    none for a device the machine lacks, so a machine without them writes
    the bytes it wrote before. A tag this core does not know, one seen
    twice or one out of order is refused. *)
-type device = Tandy_sound
+type device = Tandy_sound | Lpt_dac
 
-let device_code = function Tandy_sound -> 1
-let device_of_code = function 1 -> Some Tandy_sound | _ -> None
+let device_code = function Tandy_sound -> 1 | Lpt_dac -> 2
+let device_of_code = function 1 -> Some Tandy_sound | 2 -> Some Lpt_dac | _ -> None
 
 let write_device_records w t =
-  Option.iter
-    (fun chip ->
-      C.put_u8 w ~what:"device record" C.byte (device_code Tandy_sound);
-      Dos_sn76496.write_state w chip)
-    (Dos_ports.tandy_sound t.ports)
+  let record device write = C.put_u8 w ~what:"device record" C.byte (device_code device); write () in
+  Option.iter (fun chip -> record Tandy_sound (fun () -> Dos_sn76496.write_state w chip))
+    (Dos_ports.tandy_sound t.ports);
+  Option.iter (fun dac -> record Lpt_dac (fun () -> Dos_lpt_dac.write_state w dac))
+    (Dos_ports.lpt_dac t.ports)
 
 let read_device_records r t =
   let rec next last =
@@ -281,7 +282,8 @@ let read_device_records r t =
        | Some Tandy_sound ->
          let chip = Dos_sn76496.create () in
          Dos_sn76496.read_state r chip;
-         Dos_ports.plug_tandy_sound t.ports (Some chip));
+         Dos_ports.plug_tandy_sound t.ports (Some chip)
+       | Some Lpt_dac -> Dos_ports.plug_lpt_dac t.ports (Some (Dos_lpt_dac.read_state r)));
       next code
     end
   in

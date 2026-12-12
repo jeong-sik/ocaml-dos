@@ -202,7 +202,7 @@ let () =
   let com = ref "" and exe = ref "" and dirs = ref [] and mounts = ref [] in
   let fps = ref default_fps and mouse = ref true and state = ref "" and save_dir = ref "" in
   let audio_cmd = ref "" and stereo = ref false and sound_blaster = ref true and cpu_mhz = ref None in
-  let sb_model = ref Dos_sb.Sb2 and tandy_sound = ref false in
+  let sb_model = ref Dos_sb.Sb2 and tandy_sound = ref false and lpt_dac = ref None in
   let cpu = ref None in
   let specs =
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지");
@@ -239,6 +239,12 @@ let () =
       ("--tandy-sound", Arg.Set tandy_sound,
        "  C0h·C1h 에 Tandy·PCjr 의 3음 칩(SN76496)을 꽂는다. SB16 과 함께 쓸 수 없다(RFC 0008). \
         --state 로 이어 할 때는 상태 파일의 기계를 쓴다");
+      ("--lpt-dac",
+       Arg.Symbol
+         ( List.map fst Dos_lpt_dac.kind_names,
+           fun s -> lpt_dac := List.assoc_opt s Dos_lpt_dac.kind_names ),
+       "  LPT1(378h)에 DAC 를 꽂는다: covox 는 Covox Speech Thing, disney 는 Disney Sound \
+        Source(RFC 0008). --state 로 이어 할 때는 상태 파일의 기계를 쓴다");
       ("--audio-cmd", Arg.Set_string audio_cmd,
        "CMD  소리(49716Hz 16비트 모노 raw)를 이 프로그램의 표준 입력으로 흘린다. \
         공백으로 나누고 셸을 거치지 않는다. 예: \"ffplay -nodisp -autoexit -f s16le \
@@ -280,7 +286,9 @@ let () =
      | Error e ->
        prerr_endline ("--tandy-sound: " ^ e);
        exit 2);
-    let m = Dos_machine.create ?model:!cpu ~speed ~tandy_sound:!tandy_sound ?sound_blaster () in
+    let m =
+      Dos_machine.create ?model:!cpu ~speed ~tandy_sound:!tandy_sound ?lpt_dac:!lpt_dac ?sound_blaster ()
+    in
     List.iter (mount_dir m) (List.rev !dirs);
     List.iter
       (fun spec ->
