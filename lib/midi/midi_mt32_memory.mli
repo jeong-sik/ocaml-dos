@@ -1,0 +1,96 @@
+(** The MT-32's memory and the SysEx that writes it (RFC 0009 「MT-32: LA
+    합성」).
+
+    One byte array per area of the address map, as long as the device's:
+
+    {v
+    03 00 00  patch temp     16 bytes x 9 (parts 1-8, rhythm)
+    03 01 10  rhythm setup    4 bytes x 85 (keys 24-108)
+    04 00 00  timbre temp   246 bytes x 8
+    05 00 00  patch memory    8 bytes x 128
+    08 00 00  timbre memory 256 bytes x 64 (246 and 10 that cannot be written)
+    10 00 00  system         23 bytes
+    20 00 00  display        (not kept)
+    7F 00 00  all reset
+    v}
+
+    An address is three 7-bit bytes, so 03 01 10 lies 144 bytes after
+    03 00 00 and a long write runs on from one area into the next. The
+    synthesiser (stage 5) reads the parameters of a note from these
+    arrays when the note starts.
+
+    Behaviour follows Munt (mt32emu/src, f5b968c): [Synth.cpp:1340-1416]
+    the message checks, [Synth.cpp:1524-1646] addresses and parts,
+    [Synth.cpp:1741-1960] what a write to each area does,
+    [Synth.cpp:2037-2105] channel assignment and reset,
+    [Synth.cpp:866-943] the power-on state, [MemoryRegion.h] the areas
+    and [Synth.cpp:2864-2900] the maxima. Nothing here was checked
+    against a real device. *)
+
+type change =
+  | Timbre_reloaded of int
+      (** Part 0-7 took its timbre afresh into timbre temp. The device
+          then lifts the hold pedal and silences the part. *)
+  | Assignment_touched of int
+      (** A write touched part 0-8's MIDI channel. The device silences
+          the part and resets its controllers. *)
+
+type outcome =
+  | Ignored
+      (** Not a Roland MT-32 message (header 41h dev 16h), a device
+          number above 10h, or too short to hold a checksum. *)
+  | Bad_checksum
+  | Other_command of int  (** only DT1 (12h) is acted on *)
+  | Reset  (** address 7F xx xx: memory is back to its power-on state *)
+  | Written of { changes : change list; dropped : int }
+      (** [dropped] counts data bytes that fell on the display area or
+          on no area. Bytes above a cell's maximum are lowered to it; a
+          cell whose maximum is 0 keeps its value. *)
+
+type t
+
+val create : Midi_mt32_rom.t -> t
+(** The power-on state: ROM timbres in banks A, B and rhythm, bank M
+    zero, patch [i] on timbre [i], parts 1-8 on the ROM's programs,
+    MIDI channels 2-10 for parts 1-8 and rhythm. *)
+
+val sysex : t -> string -> outcome
+(** A message as {!Midi_parser.Sysex} gives it: the 7-bit bytes between
+    F0h and F7h. A byte of 80h or more is not MIDI data; such a message
+    is {!Ignored}. The checksum makes the address, the data and itself sum to
+    a multiple of 128. Device number 10h writes the address as given.
+    Device 00h-0Fh is MIDI channel 1-16 and writes for each part on
+    that channel: 00 xx xx goes to that part's patch temp, 02 xx xx to
+    its timbre temp, 01 xx xx to rhythm setup. A channel with no part
+    writes at part 1's place, as does the rhythm part (Munt does both;
+    unchecked on a device).
+
+    Munt also writes DAT (42h), the data command of the handshake
+    protocol, as DT1. This module leaves it: a handshake needs answers
+    and this machine has no MIDI IN. *)
+
+val program : t -> part:int -> int -> change list
+(** Program change on part 0-7: patch memory [program] (0-127) becomes
+    the part's patch, and its timbre is copied into timbre temp. The
+    rhythm part (8) has no program and gives [[]] for any number. On
+    parts 0-7 a program outside 0-127 raises [Invalid_argument], and so
+    does a part outside 0-8. *)
+
+val reset : t -> unit
+(** Back to the power-on state, as an All Reset message does. *)
+
+val peek : t -> int -> int option
+(** The byte at an address written as [0xAABBCC] (three 7-bit bytes);
+    [None] outside every kept area. *)
+
+val parts_of_channel : t -> int -> int list
+(** The parts 0-8 that MIDI channel 0-15 plays, from the system area's
+    channel assignment (value 16 is off). One channel can play several
+    parts. *)
+
+val master_tune : t -> int
+(** The master tune in 1/4096 octave. A write to the system area's
+    master tune sets ((v - 64) x 171) / 64, rounded down. Power-on and
+    reset leave it 0 (440 Hz) although the cell says 4Ah: Munt
+    (Synth.cpp:2107-2112) reports the device's reset does not apply it
+    on any ROM. *)
