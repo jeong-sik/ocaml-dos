@@ -80,6 +80,22 @@ let power_volume = 100
 let power_level = 80
 let level_cell = 8
 let pan_cell = 9
+
+(* The rest of a patch (Structures.h:111-118), a rhythm key
+   (Structures.h:143-147) and the system area (Structures.h:160-168) *)
+let key_shift_cell = 2
+let fine_tune_cell = 3
+let bender_range_cell = 4
+let assign_mode_cell = 5
+let drum_timbre_cell = 0
+let drum_level_cell = 1
+let drum_pan_cell = 2
+let reserve_cell = 4
+let master_volume_cell = 22
+let first_drum_key = 24
+let bender_range_max = 24
+let level_max = 100
+let pan_max = 14
 let power_tail_cell = 11 (* the second unused byte after pan starts at 127 *)
 let power_tail = 127
 
@@ -300,3 +316,39 @@ let peek t address =
     Some (Bytes.get_uint8 bytes (base + a - r.start))
 
 let master_tune t = t.tune
+
+type patch = { key_shift : int; fine_tune : int; bender_range : int; assign_mode : int; level : int; pan : int }
+
+let patch t ~part =
+  let cell c = Bytes.get_uint8 t.now.patch_temp ((part * patch_temp_size) + c) in
+  {
+    key_shift = cell key_shift_cell;
+    fine_tune = cell fine_tune_cell;
+    bender_range = cell bender_range_cell;
+    assign_mode = cell assign_mode_cell;
+    level = cell level_cell;
+    pan = cell pan_cell;
+  }
+
+type drum = { drum_timbre : int; drum_level : int; drum_pan : int }
+
+let drum t ~key =
+  let cell c = Bytes.get_uint8 t.now.rhythm_temp (((key - first_drum_key) * key_size) + c) in
+  { drum_timbre = cell drum_timbre_cell; drum_level = cell drum_level_cell; drum_pan = cell drum_pan_cell }
+
+let timbre_temp t ~part = Bytes.sub_string t.now.timbre_temp (part * R.timbre_size) R.timbre_size
+let timbre t n = Bytes.sub_string t.now.timbres (n * R.padded_timbre) R.timbre_size
+let master_volume t = Bytes.get_uint8 t.now.system master_volume_cell
+let reserve t ~part = Bytes.get_uint8 t.now.system (reserve_cell + part)
+
+type setting = Bender_range | Level | Pan
+
+let set t ~part setting v =
+  let cell, top =
+    match setting with
+    | Bender_range -> (bender_range_cell, bender_range_max)
+    | Level -> (level_cell, level_max)
+    | Pan -> (pan_cell, pan_max)
+  in
+  if v < 0 || v > top then invalid_arg "Midi_mt32_memory.set";
+  Bytes.set_uint8 t.now.patch_temp ((part * patch_temp_size) + cell) v

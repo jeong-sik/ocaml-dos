@@ -19,7 +19,9 @@ type part = {
 }
 
 type t = {
-  key : int;  (** 12-108, after the part's key shift *)
+  key : int;
+      (** 12-108, after the part's key shift; on the rhythm part the
+          MIDI key 24-108, or 0 and 1 for the setup's timbres 71 and 70 *)
   velocity : int;  (** 1-127 *)
   sustains : bool;  (** the timbre holds its sustain level until note-off *)
   partial : Midi_mt32_timbre.partial;

@@ -88,6 +88,48 @@ val parts_of_channel : t -> int -> int list
     channel assignment (value 16 is off). One channel can play several
     parts. *)
 
+type patch = {
+  key_shift : int;  (** 0-48; 24 plays the key as it comes *)
+  fine_tune : int;  (** 0-100 for -50 to +50 cents *)
+  bender_range : int;  (** 0-24 semitones *)
+  assign_mode : int;  (** 0-3, the manual's poly 1-4 *)
+  level : int;  (** 0-100 *)
+  pan : int;  (** 0-14, right to left *)
+}
+
+val patch : t -> part:int -> patch
+(** The patch temp of part 0-8 as it is now. *)
+
+type drum = {
+  drum_timbre : int;  (** 0-63 bank M, 64 on the rhythm bank, 127 none *)
+  drum_level : int;  (** 0-100 *)
+  drum_pan : int;  (** 0-14, right to left *)
+}
+
+val drum : t -> key:int -> drum
+(** The rhythm setup of MIDI key 24-108. *)
+
+val timbre_temp : t -> part:int -> string
+(** The {!Midi_mt32_rom.timbre_size} bytes of part 0-7's timbre. *)
+
+val timbre : t -> int -> string
+(** The {!Midi_mt32_rom.timbre_size} bytes of timbre 0-255, numbered
+    as {!Midi_mt32_rom.timbres} numbers them; bank M holds what SysEx
+    wrote. *)
+
+val master_volume : t -> int
+(** 0-100. *)
+
+val reserve : t -> part:int -> int
+(** The partials kept for part 0-8 (the rhythm part is 8), 0-32. *)
+
+type setting = Bender_range | Level | Pan
+
+val set : t -> part:int -> setting -> int -> unit
+(** What a MIDI message writes into part 0-8's patch temp: data entry
+    the bender range (0-24), volume the level (0-100), pan the pan
+    (0-14). [Invalid_argument] outside those ranges. *)
+
 val master_tune : t -> int
 (** The master tune in 1/4096 octave. A write to the system area's
     master tune sets ((v - 64) x 171) / 64, rounded down. Power-on and

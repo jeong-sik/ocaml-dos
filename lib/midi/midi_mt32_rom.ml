@@ -87,6 +87,7 @@ type t = {
   pcm : string;
   waves : wave array;
   timbres : string;
+  rhythm_timbres : rhythm_count;
   rhythm_setup : string;
   reserve : string;
   pan : string;
@@ -290,6 +291,7 @@ let load ~known ~control ~pcm =
             pcm = unshuffle pcm;
             waves = waves control map ~words:(pcm_bytes / 2);
             timbres = timbres control map ~max:timbre_max;
+            rhythm_timbres = map.rhythm_timbres;
             rhythm_setup = get Rhythm_keys ~at:map.rhythm_keys ~size:(rhythm_keys * key_size);
             reserve = get Reserve ~at:map.reserve ~size:reserve_size;
             pan = get Pan ~at:map.pan ~size:pan_size;
@@ -308,6 +310,7 @@ let pcm_word t i = String.get_uint16_le t.pcm (2 * i)
 let waves t = Array.length t.waves
 let wave t i = t.waves.(i)
 let timbres t = t.timbres
+let rhythm_timbres t = t.rhythm_timbres
 let rhythm_setup t = t.rhythm_setup
 let reserve t = t.reserve
 let pan t = t.pan
