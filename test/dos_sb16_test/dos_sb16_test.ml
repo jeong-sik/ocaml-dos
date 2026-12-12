@@ -399,28 +399,34 @@ let agree ?(settled = 0) name r copies cycles =
 let cmd_all rigs bytes = List.iter (fun c -> cmd c bytes) rigs
 
 (* A stereo auto-init run of signed words through DMA 5, at 41h's rate:
-   copies made halfway through the command's parameters, in a block, with
-   an F3h raise still to come, with that IRQ pending, and while paused go
-   on as the rig does. *)
+   copies made after every byte of 41h and B6h, in a block, with an F3h
+   raise still to come, with that IRQ pending, and while paused go on as
+   the rig does. *)
 let test_record () =
   let r = rig () in
   mixer_out r 0x0E 0x02;
   out r mixer_index 0x81;
   load16 r [ 0x0100; 0x0200; 0x0300; 0x0400; 0x0500; 0x0600 ];
   setup16 ~mode:read_auto r 6;
-  cmd r [ 0x41; rate lsr 8; rate land 0xFF; 0xB6; signed lor stereo ];
-  let mid_command = clone r in
-  check "the same bytes" (bytes_of mid_command = bytes_of r);
-  check_int "the mixer index" (inp mid_command mixer_index) 0x81;
-  check_int "the stereo switch" (mixer_in mid_command 0x0E) 0x13;
-  cmd_all [ r; mid_command ] [ 0x03 ];
-  let one_left = clone r in
-  cmd_all [ r; mid_command; one_left ] [ 0x00 ];
+  (* each byte goes to the rig and every copy made before it; a copy is
+     made after it *)
+  let copies = ref [] in
+  List.iter
+    (fun b ->
+      cmd_all (r :: !copies) [ b ];
+      let c = clone r in
+      check (Printf.sprintf "the same bytes after %02Xh" b) (bytes_of c = bytes_of r);
+      copies := !copies @ [ c ])
+    [ 0x41; rate lsr 8; rate land 0xFF; 0xB6; signed lor stereo; 0x03 ];
+  cmd_all (r :: !copies) [ 0x00 ];
+  let first = List.hd !copies in
+  check_int "the mixer index" (inp first mixer_index) 0x81;
+  check_int "the stereo switch" (mixer_in first 0x0E) 0x13;
   let t0 = r.now in
   let at n = t0 + (n * (period / 2)) in
-  agree "the start" r [ mid_command; one_left ] [ at 1 ];
+  agree "the start" r !copies [ at 1 ];
   let in_block = clone r in
-  let copies = [ mid_command; one_left; in_block ] in
+  let copies = !copies @ [ in_block ] in
   cmd_all (r :: copies) [ 0xF3 ];
   let raised = clone r in
   let copies = copies @ [ raised ] in

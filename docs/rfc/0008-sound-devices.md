@@ -169,7 +169,7 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
   - 전송은 한 번에 하나다(DOSBox-staging 과 같다). 자동 반복 중에 온 한 번 전송은 SB 2.0 처럼 그 블록 뒤에 선다.
   - D0h·D4h·DAh 는 8비트 전송에, D5h·D6h·D9h 는 16비트 전송에만 듣는다(Guide). DOSBox-staging 은 두 묶음을 같게 다룬다(「결정할 것」 8).
   - F3h 는 16비트 IRQ 를 바로 올린다(DOSBox-staging). E3h 는 끝의 NUL 까지 답한다. ASP 명령(04h, 05h, 08h, 0Eh, 0Fh, F9h)은 파라미터만 삼키고 답하지 않는다. 이 카드에는 ASP 가 없다.
-  - D1h·D3h 는 D8h 가 답하는 표시만 바꾼다. SB16 의 DAC 는 늘 소리를 낸다(Guide D3h, DOSBox-staging `init_speaker_state`).
+  - D1h·D3h 는 D8h 가 답하는 표시만 바꾼다. SB16 의 DAC 는 늘 소리를 낸다(Guide D1h·D3h, DOSBox-staging `init_speaker_state`). DOSBox-staging 은 SB16 에서 두 명령을 무시하고 D8h 에 늘 FFh 로 답한다. 이 모델은 Guide 대로 표시를 따른다. 그래서 전원을 켠 뒤와 리셋 뒤 D8h 는 00h 다.
 - 16비트 표본은 그 값 그대로, 부호 없는 16비트는 8000h 를 뺀 값, 부호 있는 8비트는 256 배를 DAC 값으로 낸다.
 - 스테레오 프레임은 왼쪽이 먼저다(DOSBox-staging 은 SB Pro 의 프레임만 뒤집는다). 좌우 순번과 「리셋 뒤 첫 단위」 규칙은 SB Pro 와 같다. DOSBox-staging 은 그 규칙을 모든 모델에 쓴다. 옛 명령은 믹서 0Eh bit 1 을 따른다. DOSBox-staging 이 SB16 에서도 그 비트를 지키기 때문이다. 실기 SB16 이 지키는지는 확인 필요다(「결정할 것」 9).
 - 16비트 전송은 DMA 5 로, 8비트는 DMA 1 로 온다. IRQ 는 둘 다 7 이다. 믹서 82h 가 어느 쪽인지 알려 준다. 22Eh 읽기가 8비트를, 22Fh 읽기가 16비트를 받는다.

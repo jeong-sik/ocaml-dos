@@ -57,9 +57,11 @@
     {b SB16.} Everything above but the CT1345 mixer, E1h answering 4.05,
     and DSP 4.xx's own commands (Creative's Guide, chapter 6):
     - 41h and 42h set the rate in samples a second, high byte first; 42h
-      sets the same rate, as in DOSBox-staging. A frame of a stereo
-      transfer takes one sample time, each of its two units half. 40h
-      goes back to the time constant, which counts every unit.
+      sets the same rate, as in DOSBox-staging. 40h goes back to the time
+      constant. Whichever set it, the old commands take one unit a sample
+      time, stereo or not (a program doubles the rate for SB Pro stereo),
+      and Bxh and Cxh take one frame: each unit of a stereo frame takes
+      half a sample time, as DOSBox-staging counts them.
     - Bxh (16-bit) and Cxh (8-bit) take a mode byte and a length: bit 2
       of the command asks for auto-init, whose length becomes the 48h
       length; bit 4 of the mode is signed data, bit 5 stereo. The input
@@ -112,8 +114,8 @@ val model : t -> model
 
 val dma16 : t -> Dos_dma.word Dos_dma.t option
 (** The second DMA controller (channels 4-7), on an SB16: this machine
-    has it only with that card. The caller routes ports C0h-DEh and the
-    page registers 89h-8Fh to it. *)
+    has it only with that card. The caller routes its ports to it: the
+    even ports C0h-DEh and the page registers 89h, 8Ah, 8Bh and 8Fh. *)
 
 val blaster : model -> string
 (** The card's resources as the [BLASTER] variable writes them, without

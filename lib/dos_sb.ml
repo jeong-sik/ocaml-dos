@@ -1126,11 +1126,14 @@ let get_pending r layout model =
   if tag = 0 then No_command
   else
     let code = C.get r ~what:"SB command" C.byte in
+    (* What [put_pending] wrote after the command byte, tag by tag. *)
     let got =
       match layout, tag with
       | Old, 1 -> if C.get_bool r then [ C.get r ~what:"SB first parameter" C.byte ] else []
-      | Old, _ -> []
-      | Wide, _ -> get_list r ~what:"SB parameter" C.byte
+      | Old, 2 -> []
+      | Wide, (1 | 2) -> get_list r ~what:"SB parameter" C.byte
+      | Wide, 3 -> []
+      | (Old | Wide), n -> C.fail (Printf.sprintf "SB pending tag %d" n)
     in
     rebuild model ~left:tag code got
 
