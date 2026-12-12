@@ -75,7 +75,12 @@ let board_of_model = function
   | Cpu86.I8086 | Cpu86.I80186 | Cpu86.I80286 -> Dos_a20.One_megabyte
 
 let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = false)
-    ?sound_blaster () =
+    ?(tandy_sound = false) ?sound_blaster () =
+  (match sound_blaster with
+   | Some Dos_sb.Sb16 when tandy_sound ->
+     invalid_arg
+       "Dos_machine.create: the Tandy chip and the SB16's second DMA controller both use port C0h"
+   | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) | None -> ());
   let board = board_of_model model in
   let a20 = Dos_a20.create board in
   let mem = Bytes.make (Dos_a20.memory_bytes board) '\000' in
@@ -87,6 +92,7 @@ let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = fals
   in
   let cmos = Dos_cmos.create ~clock:(fun () -> !wall_clock ()) in
   let ports = Dos_ports.create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 in
+  if tandy_sound then Dos_ports.plug_tandy_sound ports (Some (Dos_sn76496.create ()));
   (* EGA/VGA 평면 모드에서는 0xA0000 이 평면 넷을 겹쳐 둔 창이다 —
      그래픽 컨트롤러를 지나야 하고, 읽기는 래치를 채우는 부수효과가
      있다. 나머지 주소는 그대로 배열이다. 주소는 먼저 보드의 마스크를 지난다:

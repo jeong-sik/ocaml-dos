@@ -77,6 +77,8 @@ type audio = {
   mix : Dos_audio.t;
   fm : Dos_opl_synth.t;    (** [opl] 을 읽는 OPL2·OPL3 합성기 *)
   mutable fm_next : int;   (** FM 칩의 다음 표본이 시작하는 사이클 *)
+  mutable psg : Dos_sn76496.t option;
+  (** [tandy] 의 사본. 렌더가 한 틱씩 걷고, 칩에 쓸 때마다 다시 베낀다 *)
 }
 
 type t = {
@@ -117,6 +119,8 @@ type t = {
   (** 음색 레지스터. 02h-04h 는 위의 타이머 몫이다. 칩은 SB 모델이 정해서,
       스냅숏이 SB 를 바꾸면 같이 바뀐다 *)
   mutable mpu : Dos_mpu401.t option;    (** 330h 의 MPU-401. 스냅숏이 꽂고 뺀다 *)
+  mutable tandy : Dos_sn76496.t option;
+  (** C0h·C1h 의 Tandy·PCjr 3음 칩. 스냅숏의 끝 기록이 꽂고 뺀다 *)
   mutable audio : audio option;
 }
 
@@ -211,6 +215,7 @@ let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
     opl_t2_exp = Opl_clear;
     opl = Dos_opl.create ~chip:(opl_chip sound_blaster) ();
     mpu = (if mpu401 then Some (Dos_mpu401.create ()) else None);
+    tandy = None;
     audio = None;
   }
 
@@ -436,6 +441,8 @@ let pic t = t.pic
 let dma t = t.dma
 let sound_blaster t = t.sb
 let has_mpu401 t = Option.is_some t.mpu
+let tandy_sound t = t.tandy
+let plug_tandy_sound t chip = t.tandy <- chip
 let opl t = t.opl
 
 (* Sound Blaster 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
@@ -526,6 +533,18 @@ let render_audio t ~until =
         (gain dac_gl (Dos_audio.sb_level l), gain dac_gr (Dos_audio.sb_level r), next)
     in
     let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
+    (* the Tandy chip's copy walks its ticks up to [c]; its level holds
+       until the next *)
+    let psg c =
+      match a.psg with
+      | None -> (0, max_int)
+      | Some g ->
+        let next () = Dos_sn76496.tick_cycle ~speed:t.speed (Dos_sn76496.tick g + 1) in
+        while next () <= c do
+          Dos_sn76496.step g
+        done;
+        (Dos_sn76496.level g, next ())
+    in
     Dos_audio.render a.mix ~until (fun c ->
         (* the FM chip makes a sample at each of its ticks and holds it
            until the next; a tick's sample sees every register written by
@@ -538,9 +557,10 @@ let render_audio t ~until =
         let level, next = speaker c in
         let dac_l, dac_r, dac_next = sb c in
         let fm_left, fm_right = Dos_opl_synth.output a.fm in
-        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left),
-          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right),
-          min (min next dac_next) a.fm_next ))
+        let psg_level, psg_next = psg c in
+        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + psg_level,
+          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + psg_level,
+          min (min (min next dac_next) a.fm_next) psg_next ))
 
 let catch_up_audio t = render_audio t ~until:t.now
 
@@ -563,11 +583,19 @@ let opl_data_write t v =
    as the last step left it. *)
 let start_audio ?(channels = Dos_audio.Mono) t ~rate ~cycle =
   let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
+  (* The Tandy chip's copy is pulled to [cycle] by arithmetic; the chip
+     itself stays where its last write left it. *)
+  let psg chip =
+    let g = Dos_sn76496.copy chip in
+    Dos_sn76496.pull g ~tick:(Dos_sn76496.ticks_by ~speed:t.speed cycle);
+    g
+  in
   t.audio <-
     Some
       { mix = Dos_audio.create ~channels ~cpu_hz:(cpu_hz t) ~rate ~start:cycle;
         fm = Dos_opl_synth.create t.opl ~tick:(cycle / fm_cycles);
-        fm_next = cycle / fm_cycles * fm_cycles };
+        fm_next = cycle / fm_cycles * fm_cycles;
+        psg = Option.map psg t.tandy };
   Option.iter (fun sb -> Dos_sb.on_output sb (fun at -> render_audio t ~until:at)) t.sb
 
 (* A DSP event due by now runs at the start of the next step, with its
@@ -648,6 +676,21 @@ let mpu_port_out t p v =
   | Some mpu ->
     (match Dos_mpu401.port_out mpu p v with
      | None | Some (Dos_mpu401.Taken | Dos_mpu401.Midi_out _) -> ())
+
+(* C0h·C1h: the Tandy chip takes every byte at its tick (RFC 0008).
+   The sound so far is made first; then the listener's copy starts again
+   from the chip. Reads are not the chip's: it has nothing to read. *)
+let tandy_port = 0xC0
+let tandy_last_port = 0xC1
+
+let tandy_port_out t p v =
+  match t.tandy with
+  | Some chip when p >= tandy_port && p <= tandy_last_port ->
+    catch_up_audio t;
+    Dos_sn76496.write chip ~tick:(Dos_sn76496.ticks_by ~speed:t.speed t.now) v;
+    Option.iter (fun a -> a.psg <- Some (Dos_sn76496.copy chip)) t.audio;
+    true
+  | Some _ | None -> false
 
 (* 두 번째 DMA 제어기는 SB16 카드에만 있다(Dos_sb.dma16). 없으면 그
    포트들은 아무도 받지 않는다. *)
@@ -750,6 +793,7 @@ let port_out t p v =
   else if Dos_dma.port_out t.dma p v then ()
   else if dma2_port_out t p v then ()
   else if sb_port_out t (p land 0xffff) v then ()
+  else if tandy_port_out t (p land 0xffff) v then ()
   else begin
   mpu_port_out t (p land 0xffff) v;
   match fm_alias t (p land 0xffff) with
@@ -881,6 +925,7 @@ let write_state w t =
         dac_phase; dac_mask; port_b;
         mode_control; cmos; opl_reg; opl_t1_count;
         opl_t2_count; opl_t1_at; opl_t2_at; opl_t1_exp; opl_t2_exp; opl; pit2; mpu;
+        tandy = _ (* an end record: Dos_snapshot writes it after the mouse *);
         audio = _ (* an observer, not machine state *) } = t
   in
   let put what r v = C.put w ~what r v in

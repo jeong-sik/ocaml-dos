@@ -125,7 +125,11 @@ let magic = "OCAML-DOS-SNAPSHOT\000"
    then LDTR and TR (selector, base, limit): 20 eight-byte words and two bytes,
    162 bytes in all. The instruction pointer is 33 bits wide, so a 386 in
    32-bit code saves its EIP. The payload of an 8086, 186 or 286 machine has
-   the same bytes as format 44; only the header's number differs. *)
+   the same bytes as format 44; only the header's number differs.
+   Format 45 also takes device records after the mouse (RFC 0008): a tag
+   byte, then the device's state, tags rising, none for a device the
+   machine lacks. Tag 1 is the Tandy sound chip. A machine without them
+   writes the bytes it wrote before. *)
 let format_version = 45
 
 let digest_hex_len = 32
@@ -180,6 +184,11 @@ let vector = C.byte
    raising later inside [step] (a mapped page that does not exist, a page
    the EMS blit cannot copy). A DOS handle's position may lie past the end
    of its file: AH=42h can seek there and AH=40h then fills the gap. *)
+let sb16_with_tandy t =
+  match Option.map Dos_sb.model (Dos_ports.sound_blaster t.ports), Dos_ports.tandy_sound t.ports with
+  | Some Dos_sb.Sb16, Some _ -> true
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16), (Some _ | None) | None, (Some _ | None) -> false
+
 let check_consistency t =
   let page_ok p = let n = Bytes.length p in n = 0 || n = Dos_ems.page_bytes in
   let bad_page =
@@ -237,7 +246,44 @@ let check_consistency t =
       Error "an EXEC return has an invalid flag mask"
     else if String.length t.console_pending > console_line_capacity + 1 then
       Error "pending console bytes exceed the cooked line buffer"
+    else if sb16_with_tandy t then
+      Error "the Tandy chip and an SB16 both hold port C0h"
     else Ok ()
+
+(* ---------- device records ---------- *)
+
+(* A device with no place in the payload follows the mouse as a record: a
+   tag byte, then its state (RFC 0008). Records come in rising tag order,
+   none for a device the machine lacks, so a machine without them writes
+   the bytes it wrote before. A tag this core does not know, one seen
+   twice or one out of order is refused. *)
+type device = Tandy_sound
+
+let device_code = function Tandy_sound -> 1
+let device_of_code = function 1 -> Some Tandy_sound | _ -> None
+
+let write_device_records w t =
+  Option.iter
+    (fun chip ->
+      C.put_u8 w ~what:"device record" C.byte (device_code Tandy_sound);
+      Dos_sn76496.write_state w chip)
+    (Dos_ports.tandy_sound t.ports)
+
+let read_device_records r t =
+  let rec next last =
+    if C.remaining r > 0 then begin
+      let code = C.get_u8 r ~what:"device record" C.byte in
+      (match device_of_code code with
+       | None -> C.fail "unknown device record"
+       | Some _ when code <= last -> C.fail "a device record repeated or out of order"
+       | Some Tandy_sound ->
+         let chip = Dos_sn76496.create () in
+         Dos_sn76496.read_state r chip;
+         Dos_ports.plug_tandy_sound t.ports (Some chip));
+      next code
+    end
+  in
+  next 0
 
 (* ---------- writing ---------- *)
 
@@ -575,7 +621,7 @@ let write_payload w t =
       put "mouse range low" C.word lo;
       put "mouse range high" C.word hi)
     [ mouse_range_x; mouse_range_y ];
-  match mouse_drawn with
+  (match mouse_drawn with
   | Not_drawn -> put "drawn cursor" drawn_kind 0
   | Drawn_text { page; col; row; under } ->
     put "drawn cursor" drawn_kind 1;
@@ -589,7 +635,8 @@ let write_payload w t =
     put "drawn cursor top" C.word top;
     put "drawn cursor width" drawn_side width;
     put "drawn cursor height" drawn_side height;
-    C.put_int_array w ~what:"drawn cursor pixels" C.byte under
+    C.put_int_array w ~what:"drawn cursor pixels" C.byte under);
+  write_device_records w t
 
 let save t =
   match check_consistency t with
@@ -932,6 +979,7 @@ let read_payload r =
        let height = get "drawn cursor height" drawn_side in
        let under = get_int_array r ~what:"drawn cursor pixels" ~len:(width * height) C.byte in
        Drawn_graphics { left; top; width; height; under });
+  read_device_records r t;
   C.end_of_input r;
   (match check_consistency t with
    | Ok () -> ()

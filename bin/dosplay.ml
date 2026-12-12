@@ -202,7 +202,7 @@ let () =
   let com = ref "" and exe = ref "" and dirs = ref [] and mounts = ref [] in
   let fps = ref default_fps and mouse = ref true and state = ref "" and save_dir = ref "" in
   let audio_cmd = ref "" and stereo = ref false and sound_blaster = ref true and cpu_mhz = ref None in
-  let sb_model = ref Dos_sb.Sb2 in
+  let sb_model = ref Dos_sb.Sb2 and tandy_sound = ref false in
   let cpu = ref None in
   let specs =
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지");
@@ -236,6 +236,9 @@ let () =
        "  꽂는 Sound Blaster: 2 는 SB 2.0(기본), pro2 는 SB Pro 2(DSP 3.02, CT1345 믹서, \
         스테레오, OPL3), 16 은 SB16(DSP 4.05, 16비트 DMA 5, OPL3). --no-sound-blaster 면 \
         꽂지 않는다");
+      ("--tandy-sound", Arg.Set tandy_sound,
+       "  C0h·C1h 에 Tandy·PCjr 의 3음 칩(SN76496)을 꽂는다. SB16 과 함께 쓸 수 없다(RFC 0008). \
+        --state 로 이어 할 때는 상태 파일의 기계를 쓴다");
       ("--audio-cmd", Arg.Set_string audio_cmd,
        "CMD  소리(49716Hz 16비트 모노 raw)를 이 프로그램의 표준 입력으로 흘린다. \
         공백으로 나누고 셸을 거치지 않는다. 예: \"ffplay -nodisp -autoexit -f s16le \
@@ -272,8 +275,14 @@ let () =
   let originals = ref [] in
   let fresh () =
     let m =
-      Dos_machine.create ?model:!cpu ~speed
-        ?sound_blaster:(if !sound_blaster then Some !sb_model else None) ()
+      match
+        Dos_machine.create ?model:!cpu ~speed ~tandy_sound:!tandy_sound
+          ?sound_blaster:(if !sound_blaster then Some !sb_model else None) ()
+      with
+      | m -> m
+      | exception Invalid_argument e ->
+        prerr_endline e;
+        exit 2
     in
     List.iter (mount_dir m) (List.rev !dirs);
     List.iter

@@ -162,6 +162,7 @@ let () =
   and mouse = ref "" and clock = ref "" and feed = ref "" in
   let scenario = ref [] and digests = ref [] and args = ref "" and cpu_mhz = ref None
   and mpu401 = ref false and sound_blaster = ref false and sb_model = ref Dos_sb.Sb2
+  and tandy_sound = ref false
   and audio_out = ref "" and stereo = ref false in
   Arg.parse
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지 실행");
@@ -248,6 +249,8 @@ let () =
        "  INT 21h AH=42 seek 중 폰트 글리프 요청(offset = idx*RECSIZE+base 패턴) 기록");
       ("--dump", Arg.Set_string dump, "ADDR,LEN  끝난 뒤 물리 메모리 덤프");
       ("--mpu401", Arg.Set mpu401, "  330h 에 MPU-401(UART 전용)을 꽂는다. MIDI 바이트는 버린다");
+      ("--tandy-sound", Arg.Set tandy_sound,
+       "  C0h·C1h 에 Tandy·PCjr 의 3음 칩(SN76496)을 꽂는다. SB16 과 함께 쓸 수 없다(RFC 0008)");
       ("--audio-out", Arg.Set_string audio_out,
        "FILE  소리를 WAV(49716Hz, 16비트, 기본 모노)로 쓴다(RFC 0006)");
       ("--stereo", Arg.Set stereo,
@@ -268,8 +271,14 @@ let () =
         exit 2)
   in
   let m =
-    Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401
-      ?sound_blaster:(if !sound_blaster then Some !sb_model else None) ()
+    match
+      Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401 ~tandy_sound:!tandy_sound
+        ?sound_blaster:(if !sound_blaster then Some !sb_model else None) ()
+    with
+    | m -> m
+    | exception Invalid_argument e ->
+      prerr_endline e;
+      exit 2
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;
