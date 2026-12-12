@@ -55,10 +55,12 @@ val create :
     넘긴다. CRTC 커서 레지스터(0x0A/0x0B/0x0E/0x0F)를 쓰면 어댑터가 받은
     뒤 BDA 를 맞춘다. [sound_blaster] 가 [Some model] 이면 220h 에 그 Sound
     Blaster({!Dos_sb})를 꽂는다 — DSP 포트를 받고, 228h·229h 를 388h·389h 로
-    보낸다. SB Pro 2 면 FM 칩이 OPL3 다. 220h-223h 를 388h-38Bh 로 보내고,
-    38Ah·38Bh 가 둘째 뱅크를 쓴다. 스냅숏은 모델을 바이트 하나로 담는다(0 없음,
-    1 SB 2.0, 2 SB Pro 2). OPL3 는 첫 뱅크 뒤에 둘째 뱅크와 주소 래치의 뱅크
-    비트를 담는다. *)
+    보낸다. SB Pro 2 와 SB16 이면 FM 칩이 OPL3 다. 220h-223h 를 388h-38Bh
+    로 보내고, 38Ah·38Bh 가 둘째 뱅크를 쓴다. SB16 이면 그 카드의 두 번째
+    DMA 제어기({!Dos_sb.dma16})가 짝수 포트 C0h-DEh 와 페이지 89h·8Ah·8Bh·8Fh
+    를 받는다. 다른 기계에서는 그 포트를 아무도 받지 않는다. 스냅숏은 모델을 바이트 하나로
+    담는다(0 없음, 1 SB 2.0, 2 SB Pro 2, 3 SB16). OPL3 는 첫 뱅크 뒤에 둘째
+    뱅크와 주소 래치의 뱅크 비트를 담는다. *)
 
 val bda_page_size : int
 val bda_page_start : int
@@ -102,15 +104,15 @@ val dma : t -> Dos_dma.byte Dos_dma.t
 
 val sound_blaster : t -> Dos_sb.t option
 (** 꽂힌 Sound Blaster. 기계가 때가 되면 {!Dos_sb.advance} 를 부르고 IRQ 7 을
-    올린다. 22Eh 읽기·리셋·새 전송으로 DSP 가 선을 내리면, CPU 가 아직 안
-    받은 PIC 요청은 이 모듈이 거둔다. *)
+    올린다. 22Eh·22Fh 읽기·리셋·새 전송으로 DSP 가 선을 내리면, CPU 가 아직
+    안 받은 PIC 요청은 이 모듈이 거둔다. *)
 
 val has_mpu401 : t -> bool
 (** 330h 에 MPU-401 이 꽂혀 있는지. [BLASTER] 변수의 [P330] 을 정한다. *)
 
 val opl : t -> Dos_opl.t
 (** FM 칩의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도
-    쓴다. SB Pro 2 의 OPL3 는 38Bh·221h·223h 로도 쓴다. 38Ah(222h)로 고른
+    쓴다. SB Pro 2 와 SB16 의 OPL3 는 38Bh·221h·223h 로도 쓴다. 38Ah(222h)로 고른
     주소는 OPL3 모드(105h bit 0)일 때와 105h 일 때만 둘째 뱅크다(ymfm
     ymf262::write_address_hi). 스냅숏을 되살리면 그 SB 모델의 칩으로 바뀐다. *)
 

@@ -310,6 +310,14 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
   3.02, 224h·225h 의 CT1345 믹서(음성·마스터·FM 볼륨이 소리에 곱해진다), 스테레오
   8비트 PCM(0Eh bit 1, 첫 바이트는 오른쪽), OPL3(388h-38Bh, 220h-223h, 228h·229h)를
   더한다. `BLASTER` 는 `A220 I7 D1 T4` 다
+- **Sound Blaster 16**(`--sb-model 16`, RFC 0008): SB Pro 2 의 DSP 명령에 DSP
+  4.05 의 명령을 더한다 — 41h·42h(초당 표본 수), Bxh·Cxh(8·16비트, 부호,
+  스테레오, auto-init), D5h·D6h·D9h(16비트 전송), E3h, F3h. 16비트 표본은 두 번째
+  DMA 제어기(짝수 포트 C0h-DEh, 페이지 89h·8Ah·8Bh·8Fh)의 채널 5 로 가져오고 22Fh 로 확인하는 16비트
+  IRQ 를 올린다. 스테레오 첫 표본은 왼쪽이다. 믹서는 0Eh(스테레오 스위치)와
+  80h-82h(IRQ·DMA 배선, 걸린 IRQ)만 답한다 — 볼륨 레지스터는 아직 없어 소리는
+  늘 최대 볼륨이다. D1h·D3h 는 D8h 가 읽는 표시만 바꾼다. `BLASTER` 는
+  `A220 I7 D1 H5 T6` 이다
 - **화면**: 아래 표의 모든 모드. RGB·PPM 으로 내보내고, 코드 페이지 437
   을 UTF-8 로 옮긴 텍스트도 준다
 
@@ -544,7 +552,8 @@ dune exec --root . bin/dosboot.exe -- --com KOEI.COM --mount ... --steps 0 \
 진단은 `--trace N`(N 스텝마다 CS:IP), `--int-trace`(INT 명령),
 `--dump ADDR,LEN`(메모리), `--save NAME=PATH`(게스트가 쓴 파일 꺼내기).
 `--sound-blaster` 는 카드를 꽂는다 — 게임 설정에서 Sound Blaster
-(220h, IRQ 7, DMA 1)를 고를 때 쓴다. `--sb-model pro2` 는 SB Pro 2 를 꽂는다.
+(220h, IRQ 7, DMA 1)를 고를 때 쓴다. `--sb-model pro2` 는 SB Pro 2 를,
+`--sb-model 16` 은 SB16(16비트 DMA 5)을 꽂는다.
 
 `--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib)·OPL3 소리를
 WAV(49716Hz, 16비트 모노)로 쓴다(RFC 0006). `--stereo` 를 함께 주면 왼쪽·오른쪽
@@ -629,7 +638,8 @@ dune build --root . --profile release
   멈춘다(The Even More Incredible Machine 는 제목 화면 전에 멈춘다). 카드를 꽂아
   그림 색이 줄어든 게임은 229행 비교(#218)에서 없었다.
   `--state` 로 이어 할 때는 상태 파일에 든 기계를 쓰므로 이 옵션이 필요 없다.
-  `--sb-model pro2` 는 SB 2.0 대신 SB Pro 2(OPL3, 스테레오)를 꽂는다.
+  `--sb-model pro2` 는 SB 2.0 대신 SB Pro 2(OPL3, 스테레오)를, `--sb-model 16` 은
+  SB16(16비트 표본, DMA 5)을 꽂는다.
 - `--cpu 286|386` 은 CPU 모델을 고른다(`dosboot --cpu` 와 같다). 기본은 286
   이다. 386 이 필요한 게임은 `--cpu 386` 없이 시작하면 첫 386 명령에서
   `Cpu86_state.Unsupported` 예외로 죽는다. `--state` 로 이어 할 때는 상태
@@ -786,7 +796,7 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_ports` | 하드웨어 포트 — PIT, DAC, 스피커. PIC·DMA·키보드 포트는 아래 셋에 넘긴다 |
 | `Dos_pic` | 8259 인터럽트 컨트롤러 두 개(AT 캐스케이드) — 어느 IRQ 를 언제 넣는가 |
 | `Dos_dma` | 8237 DMA 컨트롤러 — 장치가 메모리의 어느 바이트를 언제 가져가는가. 두 번째 컨트롤러(채널 4-7, 포트 C0h-DEh)는 워드를 옮긴다(RFC 0008) |
-| `Dos_sb` | Sound Blaster 2.0·Pro 2 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, IRQ, DAC 값(8비트 표본, ADPCM 해독), CT1345 믹서와 스테레오 좌우 순번 |
+| `Dos_sb` | Sound Blaster 2.0·Pro 2·16 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, 8·16비트 IRQ, DAC 값(8·16비트 표본, ADPCM 해독), CT1345 믹서와 스테레오 좌우 순번. SB16 은 두 번째 DMA 제어기를 가진다 |
 | `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB Pro 2 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. SB Pro 2 믹서의 볼륨을 DAC 와 FM 에 곱한다 |
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |

@@ -173,9 +173,10 @@ let channel0_after_bios () =
 let rise_cycle ~speed pit ~tick =
   Option.map (fun r -> r * speed) (Dos_pit.next_rise pit ~tick)
 
-(* SB Pro 2 의 FM 은 OPL3(YMF262)다. 카드가 없거나 SB 2.0 이면 OPL2 다. *)
+(* SB Pro 2 와 SB16 의 FM 은 OPL3(YMF262)다. 카드가 없거나 SB 2.0 이면
+   OPL2 다. *)
 let opl_chip = function
-  | Some Dos_sb.Sb_pro2 -> Dos_opl.Opl3
+  | Some (Dos_sb.Sb_pro2 | Dos_sb.Sb16) -> Dos_opl.Opl3
   | Some Dos_sb.Sb2 | None -> Dos_opl.Opl2
 
 let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
@@ -438,9 +439,9 @@ let has_mpu401 t = Option.is_some t.mpu
 let opl t = t.opl
 
 (* Sound Blaster 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
-   OPL2 와 같은 칩이다(DOSBox 도 base+8 에 OPL 을 단다). SB Pro 2 는
-   220h-223h 에도 OPL3 의 네 포트를 둔다(DOSBox Staging opl.cpp 가 base 에
-   네 포트를 단다). 38Ah·38Bh 는 OPL3 에만 있다. *)
+   OPL2 와 같은 칩이다(DOSBox 도 base+8 에 OPL 을 단다). SB Pro 2 와
+   SB16 은 220h-223h 에도 OPL3 의 네 포트를 둔다(DOSBox Staging opl.cpp 가
+   base 에 네 포트를 단다). 38Ah·38Bh 는 OPL3 에만 있다. *)
 let sb_fm_address = 0x228
 let sb_fm_data = 0x229
 let sb_pro_fm_ports = 0x220
@@ -451,11 +452,12 @@ let opl_port_count = 4
 let fm_alias t p =
   match Option.map Dos_sb.model t.sb with
   | None -> p
-  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2) when p = sb_fm_address -> opl_address
-  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2) when p = sb_fm_data -> opl_data
-  | Some Dos_sb.Sb_pro2 when p >= sb_pro_fm_ports && p < sb_pro_fm_ports + opl_port_count ->
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) when p = sb_fm_address -> opl_address
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) when p = sb_fm_data -> opl_data
+  | Some (Dos_sb.Sb_pro2 | Dos_sb.Sb16)
+    when p >= sb_pro_fm_ports && p < sb_pro_fm_ports + opl_port_count ->
     opl_address + (p - sb_pro_fm_ports)
-  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2) -> p
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) -> p
 
 let is_opl3 t = match Dos_opl.chip t.opl with Dos_opl.Opl3 -> true | Dos_opl.Opl2 -> false
 
@@ -647,11 +649,26 @@ let mpu_port_out t p v =
     (match Dos_mpu401.port_out mpu p v with
      | None | Some (Dos_mpu401.Taken | Dos_mpu401.Midi_out _) -> ())
 
+(* 두 번째 DMA 제어기는 SB16 카드에만 있다(Dos_sb.dma16). 없으면 그
+   포트들은 아무도 받지 않는다. *)
+let dma2_port_in t p =
+  match Option.bind t.sb Dos_sb.dma16 with
+  | Some d -> Dos_dma.port_in d p
+  | None -> None
+
+let dma2_port_out t p v =
+  match Option.bind t.sb Dos_sb.dma16 with
+  | Some d -> Dos_dma.port_out d p v
+  | None -> false
+
 let port_in t p =
   match Dos_video.port_in t.video p with
   | Some v -> v
   | None ->
   match Dos_dma.port_in t.dma p with
+  | Some v -> v
+  | None ->
+  match dma2_port_in t p with
   | Some v -> v
   | None ->
   match sb_port_in t (p land 0xffff) with
@@ -731,6 +748,7 @@ let port_out t p v =
     | _ -> ()
   end
   else if Dos_dma.port_out t.dma p v then ()
+  else if dma2_port_out t p v then ()
   else if sb_port_out t (p land 0xffff) v then ()
   else begin
   mpu_port_out t (p land 0xffff) v;
@@ -828,14 +846,19 @@ let opl_flag_of_tag = function
 (* The Sound Blaster's byte: 0 no card, then the model (RFC 0008). 0 and 1
    are the bytes the "card present" bool wrote before the models, so older
    format-45 snapshots read the same. *)
-let sb_model_r = C.range 0 2
+let sb_model_r = C.range 0 3
 
-let sb_model_byte = function None -> 0 | Some Dos_sb.Sb2 -> 1 | Some Dos_sb.Sb_pro2 -> 2
+let sb_model_byte = function
+  | None -> 0
+  | Some Dos_sb.Sb2 -> 1
+  | Some Dos_sb.Sb_pro2 -> 2
+  | Some Dos_sb.Sb16 -> 3
 
 let sb_of_model_byte = function
   | 0 -> None
   | 1 -> Some Dos_sb.Sb2
   | 2 -> Some Dos_sb.Sb_pro2
+  | 3 -> Some Dos_sb.Sb16
   | n -> C.fail (Printf.sprintf "Sound Blaster model %d" n)
 
 (* The OPL2's latch has always been one byte. An OPL3's latch can name the

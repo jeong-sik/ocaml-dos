@@ -1,0 +1,3 @@
+(test
+ (name dos_sb16_test)
+ (libraries dosmachine))

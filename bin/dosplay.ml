@@ -234,7 +234,8 @@ let () =
          ( List.map fst Dos_sb.model_names,
            fun s -> Option.iter (fun m -> sb_model := m) (List.assoc_opt s Dos_sb.model_names) ),
        "  꽂는 Sound Blaster: 2 는 SB 2.0(기본), pro2 는 SB Pro 2(DSP 3.02, CT1345 믹서, \
-        스테레오, OPL3). --no-sound-blaster 면 꽂지 않는다");
+        스테레오, OPL3), 16 은 SB16(DSP 4.05, 16비트 DMA 5, OPL3). --no-sound-blaster 면 \
+        꽂지 않는다");
       ("--audio-cmd", Arg.Set_string audio_cmd,
        "CMD  소리(49716Hz 16비트 모노 raw)를 이 프로그램의 표준 입력으로 흘린다. \
         공백으로 나누고 셸을 거치지 않는다. 예: \"ffplay -nodisp -autoexit -f s16le \
