@@ -339,7 +339,7 @@ let test_bytes () =
   checki "the script's samples" d 179748677935303;
   let s = Midi_synth.create ~rate ~tick:0 (Midi_synth.General_midi bank) in
   List.iter (Midi_synth.byte s) [ 0xC0; 1; 0x90; 60; 127 ];
-  let a = Array.init (seconds 0.3) (fun _ -> Midi_synth.sample s; Midi_synth.mono s) in
+  let a = Array.init (seconds 0.3) (fun _ -> Midi_synth.sample s; Midi_synth.left s + Midi_synth.right s) in
   close "bytes reach the device" (frequency (Array.sub a (seconds 0.02) (seconds 0.25))) sine_hz ~rel:1e-4;
   check "a rate of 0 is refused" (match Midi_gm.create ~rate:0 bank with exception Invalid_argument _ -> true | _ -> false)
 

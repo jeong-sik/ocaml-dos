@@ -17,7 +17,6 @@ type t = {
   engine : engine;
   mutable left : int;
   mutable right : int;
-  mutable mono : int;
   mutable clipped : int;
 }
 
@@ -33,12 +32,11 @@ let create ~rate ~tick device =
     | General_midi bank -> Gm (Midi_gm.create ~rate bank)
     | Mt32 rom -> La (Midi_mt32.create ~rate ~tick rom)
   in
-  { rate; parser = Midi_parser.create (); engine; left = 0; right = 0; mono = 0; clipped = 0 }
+  { rate; parser = Midi_parser.create (); engine; left = 0; right = 0; clipped = 0 }
 
 let rate t = t.rate
 let left t = t.left
 let right t = t.right
-let mono t = t.mono
 let clipped t = t.clipped
 let dropped_sysex t = Midi_parser.dropped_sysex t.parser
 let dropped_bytes t = match t.engine with Silent_engine | Gm _ -> 0 | La m -> Midi_mt32.dropped_bytes m
@@ -61,8 +59,6 @@ let sample t =
       Midi_mt32.render m;
       (Midi_mt32.left m, Midi_mt32.right m)
   in
-  let m = l + r in
   t.left <- clip l;
   t.right <- clip r;
-  t.mono <- clip m;
-  if t.left <> l || t.right <> r || t.mono <> m then t.clipped <- t.clipped + 1
+  if t.left <> l || t.right <> r then t.clipped <- t.clipped + 1

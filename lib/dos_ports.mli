@@ -184,7 +184,8 @@ val speaker_on : t -> bool
 
 (** {1 Sound (RFC 0006)} *)
 
-val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> unit
+val start_audio :
+  ?channels:Dos_audio.channels -> ?midi:Midi_synth.device -> t -> rate:int -> cycle:int -> unit
 (** Samples the PC speaker, the Sound Blaster's DACs, the FM chip, the
     Tandy chip and the parallel-port DAC from [cycle] on, [rate] frames a second, [Mono] unless [channels] says
     otherwise ({!Dos_audio.channels}). The port side's own time is not
@@ -218,7 +219,17 @@ val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> 
     sound up to its cycle, the GUS's events due by then run. That pull is
     the one machine change sound makes, and it stays inside the step: the
     step's own pull is decided by {!gus_due} read before the DSP runs, so
-    the card ends the step where it ends with sound off. *)
+    the card ends the step where it ends with sound off.
+
+    The MIDI bytes of the MPU-401 (330h) and of the DSP (UART mode and
+    38h, {!Dos_sb.on_midi}) go to a MIDI module of [midi], {!Midi_synth.Silent}
+    unless given (RFC 0009). Each byte first turns the time before it
+    into samples. The module makes a sample at each of the FM chip's
+    ticks, {!Dos_audio.opl2_rate} a second, on the chip's grid from cycle 0,
+    so the MT-32's own grid does not move with where sound starts. Its
+    left and right go to the two sides at {!Dos_audio.midi_level},
+    outside the SB's mixer. It starts at power-on: it has not heard the
+    bytes sent before [cycle], and a snapshot does not carry it. *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The frames not taken yet ({!Dos_audio.take}), up to
@@ -227,8 +238,9 @@ val take_audio : t -> cycle:int -> Bytes.t option
     {!start_audio} was not called. *)
 
 val audio_clipped : t -> int option
-(** How many samples were clipped to the 16-bit range: the mixer's and the
-    OPL2's own (its channels summed past 16 bits). *)
+(** How many samples were clipped to the 16-bit range: the mixer's, the
+    OPL2's own (its channels summed past 16 bits) and the MIDI module's
+    ({!Midi_synth.clipped}). *)
 
 (** {1 Snapshot} *)
 

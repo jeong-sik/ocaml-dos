@@ -109,3 +109,14 @@ val fm_shift : int
 val fm_level : int -> int
 (** The level of an OPL2 sample. Between two of its samples (72 of its
     clocks) the chip holds, so the source is constant over them. *)
+
+val midi_shift : int
+(** A MIDI module's left and right ({!Midi_synth.left}) are halved to
+    become levels, as the DAC's and the FM chip's are: its 16-bit range
+    takes half the mixer's. The module is a box on the MIDI out of the
+    MPU-401 or the DSP, so no Sound Blaster mixer scales it. *)
+
+val midi_level : int -> int
+(** The level of one side of a MIDI module's sample. The module makes a
+    sample at each of the FM chip's ticks and holds it until the next
+    (RFC 0009 decision 1). *)

@@ -163,7 +163,7 @@ let () =
   let scenario = ref [] and digests = ref [] and args = ref "" and cpu_mhz = ref None
   and mpu401 = ref false and sound_blaster = ref false and sb_model = ref Dos_sb.Sb2
   and tandy_sound = ref false and lpt_dac = ref None and gus = ref false
-  and audio_out = ref "" and stereo = ref false in
+  and audio_out = ref "" and stereo = ref false and midi = ref None and midi_dir = ref "" in
   Arg.parse
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지 실행");
       ("--exe", Arg.Set_string exe, "PATH  MZ EXE 이미지 실행");
@@ -248,7 +248,14 @@ let () =
          | _ -> prerr_endline "bad --glyph-trace (want MAX,RECSIZE)"),
        "  INT 21h AH=42 seek 중 폰트 글리프 요청(offset = idx*RECSIZE+base 패턴) 기록");
       ("--dump", Arg.Set_string dump, "ADDR,LEN  끝난 뒤 물리 메모리 덤프");
-      ("--mpu401", Arg.Set mpu401, "  330h 에 MPU-401(UART 전용)을 꽂는다. MIDI 바이트는 버린다");
+      ("--mpu401", Arg.Set mpu401,
+       "  330h 에 MPU-401(UART 전용)을 꽂는다. --midi 가 없으면 MIDI 바이트는 버린다");
+      ("--midi",
+       Arg.Symbol (List.map fst Midi_data.kinds, fun s -> midi := List.assoc_opt s Midi_data.kinds),
+       "  MIDI 음원을 고른다(RFC 0009). gm 은 --midi-dir 의 .sf2 하나로 General MIDI 를, \
+        mt32 는 MT32_CONTROL.ROM·MT32_PCM.ROM(없으면 CM32L_CONTROL.ROM·CM32L_PCM.ROM)으로 \
+        MT-32 를 낸다. 330h 에 MPU-401 을 꽂고, SB 의 MIDI 도 이 음원으로 간다. --audio-out 이 없으면 시작하지 않는다");
+      ("--midi-dir", Arg.Set_string midi_dir, "DIR  --midi 의 음원 데이터가 든 폴더");
       ("--tandy-sound", Arg.Set tandy_sound,
        "  C0h·C1h 에 Tandy·PCjr 의 3음 칩(SN76496)을 꽂는다. SB16 과 함께 쓸 수 없다(RFC 0008)");
       ("--lpt-dac",
@@ -279,6 +286,19 @@ let () =
         prerr_endline ("bad --cpu-mhz: " ^ e);
         exit 2)
   in
+  (* 요청한 음원을 낼 수 없으면 부팅 전에 멈춘다(RFC 0009) *)
+  let midi =
+    (* the data is read only when it will be heard *)
+    if Option.is_some !midi && !audio_out = "" then begin
+      prerr_endline "--midi needs --audio-out: the module is heard only there";
+      exit 2
+    end;
+    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
+    | Ok device -> device
+    | Error e ->
+      prerr_endline e;
+      exit 2
+  in
   let sound_blaster = if !sound_blaster then Some !sb_model else None in
   (match Dos_machine.check_sound_cards ~tandy_sound:!tandy_sound ~sound_blaster with
    | Ok () -> ()
@@ -286,8 +306,8 @@ let () =
      prerr_endline ("--tandy-sound: " ^ e);
      exit 2);
   let m =
-    Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401 ~tandy_sound:!tandy_sound ?lpt_dac:!lpt_dac
-      ~gus:!gus ?sound_blaster ()
+    Dos_machine.create ?model:!cpu ~speed ~mpu401:(!mpu401 || Option.is_some midi) ~tandy_sound:!tandy_sound
+      ?lpt_dac:!lpt_dac ~gus:!gus ?sound_blaster ()
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;
@@ -335,7 +355,7 @@ let () =
     else begin
       let rate = Dos_audio.opl2_rate in
       let channels = if !stereo then Dos_audio.Stereo else Dos_audio.Mono in
-      Dos_machine.start_audio ~channels m ~rate;
+      Dos_machine.start_audio ~channels ?midi m ~rate;
       let oc = open_out_bin !audio_out in
       output_bytes oc (Dos_audio.wav_header ~channels ~rate ~data_bytes:0);
       Some (oc, channels, rate, ref 0)

@@ -586,8 +586,8 @@ let speaker_on t = Dos_ports.speaker_on t.ports
 (* 소리는 지금 CPU 사이클까지 만든다. 포트 쪽 시각([Dos_ports.set_now])은
    스텝만 맞춘다 — 그 값은 스냅숏에 들어가므로, 소리를 켜고 표본을 가져가도
    스냅숏이 같다. *)
-let start_audio ?channels t ~rate =
-  Dos_ports.start_audio ?channels t.ports ~rate ~cycle:(Cpu86.cycles t.cpu)
+let start_audio ?channels ?midi t ~rate =
+  Dos_ports.start_audio ?channels ?midi t.ports ~rate ~cycle:(Cpu86.cycles t.cpu)
 let take_audio t = Dos_ports.take_audio t.ports ~cycle:(Cpu86.cycles t.cpu)
 
 let audio_clipped t = Dos_ports.audio_clipped t.ports

@@ -11,10 +11,11 @@
 
     {b Output.} Each sample has a left and a right value, panned linearly:
     a voice of level [v] at pan [p] (0 left .. 1 right) gives [v * (1 - p)]
-    left and [v * p] right. {!mono} is their sum, the voices' levels
-    whatever their pan. All three are clipped to 16 bits; {!clipped}
-    counts the samples where any of them was. The devices that make
-    sound are {!General_midi} and {!Mt32}; {!Silent} is always 0. *)
+    left and [v * p] right, so their sum is the voices' levels whatever
+    their pan. Both are clipped to 16 bits; {!clipped} counts the samples
+    where either was. A mono listener takes their average, as a mixer
+    does for any stereo source. The devices that make sound are
+    {!General_midi} and {!Mt32}; {!Silent} is always 0. *)
 
 type device =
   | Silent
@@ -46,7 +47,6 @@ val sample : t -> unit
 
 val left : t -> int
 val right : t -> int
-val mono : t -> int
 (** The last sample; 0 before the first {!sample}. *)
 
 val clipped : t -> int

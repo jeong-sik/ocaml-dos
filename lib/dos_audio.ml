@@ -137,3 +137,7 @@ let sb_level dac = dac asr sb_shift
 let fm_shift = 1
 
 let fm_level out = out asr fm_shift
+
+let midi_shift = 1
+
+let midi_level out = out asr midi_shift

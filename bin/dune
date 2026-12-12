@@ -3,11 +3,11 @@
  (public_name ocaml-dos.dosboot)
  (modules dosboot)
  (package ocaml-dos)
- (libraries cpu86core dosmachine dosharness))
+ (libraries cpu86core dosmachine dosharness midi_synth))
 
 (executable
  (name dosplay)
  (public_name ocaml-dos.dosplay)
  (modules dosplay audio_pipe frame_out host_file quicksave save_dir terminal)
  (package ocaml-dos)
- (libraries dosmachine dosharness dosterm unix))
+ (libraries dosmachine dosharness dosterm midi_synth unix))
