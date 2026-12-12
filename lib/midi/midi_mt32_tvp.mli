@@ -11,8 +11,9 @@
     plus the modulation wheel; a note-off takes it to L4 in T4. Master
     tune and pitch bend add to the result.
 
-    The device's processor updates the pitch every 8 samples, 125 ticks
-    of a 500 kHz timer; a "big tick" is 256 of these. *)
+    The processor updates the pitch on a 500 kHz timer; a "big tick" is
+    256 of its ticks. Here it updates every 8 samples, 125 ticks; Munt
+    picks 8-11 samples at random to copy the device's uneven timing. *)
 
 type t
 

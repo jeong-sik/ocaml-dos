@@ -4,10 +4,12 @@
 
     The base cutoff (0-255) comes from the TVF cutoff (0-100), the key
     through the TVF keyfollow less the pitch keyfollow, the bias point,
-    and a limit that keeps it from passing far above the note's pitch.
-    The envelope's levels L1-L4 are scaled by the depth, raised by the
-    velocity and the key, and added to it; its times T1-T5 run as the
-    TVA's do, shortened by the key. *)
+    and a ceiling that falls as the note's pitch rises: a cutoff above
+    the middle keeps cutoff + pitch / 16 at 3584 (in 1/16 of a level)
+    or under. The envelope's levels L1-L4 are scaled by the depth,
+    raised or lowered by the velocity and the key, and added to it. Its
+    times T1-T4 run as the TVA's do, each changed by the key; T5, the
+    fall after note-off, does not follow the key. *)
 
 type t
 

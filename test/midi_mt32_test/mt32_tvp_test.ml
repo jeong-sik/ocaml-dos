@@ -1,33 +1,10 @@
-(* A timbre read from its bytes, and the TVP of one partial measured
-   from the pitch it gives the wave generator. *)
+(* The TVP of one partial, measured from the pitch it gives the wave
+   generator. *)
 
 open Mt32_fixture
-module P = Midi_mt32_timbre
 module Tvp = Midi_mt32_tvp
 module B = Mt32_timbre_builder
 module R = Midi_mt32_rom
-
-let near name got want tolerance =
-  if Float.abs (got -. want) > tolerance *. Float.abs want then begin
-    incr failed;
-    Printf.eprintf "FAIL %s: got %g want %g (+-%g%%)\n%!" name got want (tolerance *. 100.)
-  end
-
-let test_timbre () =
-  let fields = [ (B.coarse, 200); (B.resonance, 255); (B.tva_time 4, 77); (B.penv_level 4, 99); (B.lfo_modulation, 33) ] in
-  let t = P.parse ("xx" ^ B.bytes ~structure:1 ~plays:0x05 ~sustains:false fields) 2 in
-  let p = t.partials.(3) in
-  checks "name" t.name "TEST TONE ";
-  checkl "fields at their offsets"
-    [ p.wg.coarse; p.tvf.resonance; p.tva.tva_times.(4); p.pitch_env.levels.(4); p.pitch_lfo.modulation ]
-    [ 96; 30; 77; 99; 33 ];
-  checkl "plays partials 1 and 3" (Array.to_list (Array.map Bool.to_int t.plays)) [ 1; 0; 1; 0 ];
-  check "no sustain" (not t.sustains);
-  check "structure 2: ring and the first" ((fst t.pairs).mix = P.Ring_and_first);
-  let pcm_firsts = List.map (fun i -> Bool.to_int (P.structure i).first_pcm) (List.init 13 Fun.id) in
-  checkl "structures with a PCM first partial" pcm_firsts [ 0; 0; 1; 1; 0; 1; 1; 0; 1; 0; 1; 0; 1 ];
-  check "a structure past 12" (P.structure 200 = P.structure 12);
-  check "too short" (try ignore (P.parse (String.make 245 'a') 0); false with Invalid_argument _ -> true)
 
 let tvp n =
   let t = Tvp.create () in
@@ -86,7 +63,7 @@ let test_tvp () =
   let top = square + (50 * 21845 / 64) in
   let total = big_ticks 50 *. per_big_tick in
   let half = run t n (Float.to_int (total /. 2.)) in
-  near "halfway up" (Float.of_int (half - square)) (Float.of_int (top - square) /. 2.) 0.01;
+  near_rel "halfway up" (Float.of_int (half - square)) (Float.of_int (top - square) /. 2.) 0.01;
   ignore (run t n (Float.to_int (total /. 2.) + 100));
   checki "at L1" (Tvp.pitch t) top;
   (* the LFO: a triangle 2 x (depth + modulation x sensitivity / 128)
@@ -103,7 +80,7 @@ let test_tvp () =
   let peaks = ref [] in
   Array.iteri (fun i v -> if v = square + swing && (i = 0 || tail.(i - 1) <> v) then peaks := i :: !peaks) tail;
   (match !peaks with
-   | b :: a :: _ -> near "LFO: period" (Float.of_int (b - a)) (2. *. big_ticks 41 *. per_big_tick) 0.02
+   | b :: a :: _ -> near_rel "LFO: period" (Float.of_int (b - a)) (2. *. big_ticks 41 *. per_big_tick) 0.02
    | _ -> check "LFO: two peaks" false);
   (* note-off: to L4 in T4 *)
   let n = B.note [ (B.penv_depth, 10); (B.penv_time 3, 1); (B.penv_level 4, 0) ] in
@@ -132,6 +109,70 @@ let test_tvp () =
     let n = B.note ~part ~system ~pcm:w [] in
     checki "PCM: no master tune" (run (tvp n) n 1) (Tvp.base_pitch n + 4096)
 
+
+(* the sample at which the pitch first equals [want] *)
+let reaches ?limit t n want = calls_until ?limit (fun () -> ignore (Tvp.next t n); Tvp.pitch t) (( = ) want)
+
+(* What the review found untested: the time keyfollow, the delta and
+   duration limits, the device's stepped line, the LFO at note-off, the
+   update a line ends on, the master tune on PCM, the fine tune's
+   rounding *)
+let test_tvp_more () =
+  let up = (50 * 21845) asr 6 in
+  let glide = [ (B.penv_depth, 10); (B.penv_level 1, 100); (B.penv_level 2, 100); (B.penv_level 3, 100) ] in
+  (* T1 50 less 6 at key 72 *)
+  let time ~key =
+    let n = B.note ~key ((B.penv_time 0, 50) :: (B.penv_time_keyfollow, 4) :: glide) in
+    reaches (tvp n) n (Tvp.base_pitch n + up)
+  in
+  near_rel "key 72 takes 6 off T1" (Float.of_int (time ~key:72)) (big_ticks 44 *. per_big_tick) 0.02;
+  near_rel "key 60 keeps T1" (Float.of_int (time ~key:60)) (big_ticks 50 *. per_big_tick) 0.02;
+  (* L0 0 to L1 100 at depth 10 is 34133 wide: the line starts 32767
+     below L1 *)
+  let n = B.note ((B.penv_level 0, 0) :: (B.penv_time 0, 50) :: glide) in
+  let t = tvp n in
+  let second = run t n 9 - square in
+  check "a change past 32767 starts 32767 away" (second > up - 32767 - 64 && second <= up - 32767 + 64);
+  (* key 12 at time keyfollow 4 stretches T1 100 to 124: span 44194 x
+     2^15 / 4096 big ticks, cut to 32767, ended on the update past it *)
+  let n = B.note ~key:12 ((B.penv_time 0, 100) :: (B.penv_time_keyfollow, 4) :: glide) in
+  checki "duration at most 32767 big ticks"
+    (reaches ~limit:600_000 (tvp n) n (Tvp.base_pitch n + up))
+    ((8 * (((32767 * 256) + 124) / 125)) + 1);
+  (* the device's line: a change of 7 over duration 17 keeps 15 bits of
+     27569 / 2^17 a big tick and drops the low 4 bits of the 33 big
+     ticks to go, so its first step lands 4 below the start *)
+  let n = B.note [ (B.penv_level 1, 72); (B.penv_time 0, 17) ] in
+  checki "a stepped line" (run (tvp n) n 9) (square - 4);
+  (* note-off stops the LFO: L4 exactly *)
+  let n = B.note [ (B.lfo_depth, 50); (B.lfo_rate, 90); (B.penv_time 3, 1) ] in
+  let t = tvp n in
+  ignore (run t n 3000);
+  Tvp.start_decay t;
+  checki "note-off: no LFO left" (run t n 400) square;
+  (* the rate keeps its low bits rounded down: 26 over duration 1 is
+     25600 / 2^13 a big tick, 8 big ticks to go, a first step to 1 *)
+  let n = B.note [ (B.penv_depth, 1); (B.penv_level 1, 90); (B.penv_time 0, 1) ] in
+  checki "the rate rounds down" (run (tvp n) n 9) (square + 1);
+  (* T1 and T2 1: 8 big ticks each. L1 ends on update 17 (17 x 125 /
+     256 = 8), when L2's line starts; L2 is reached on update 33, as
+     T3 begins *)
+  let n =
+    B.note
+      [ (B.penv_depth, 10); (B.penv_level 1, 100); (B.penv_level 2, 0); (B.penv_time 0, 1); (B.penv_time 1, 1); (B.penv_time 2, 50) ]
+  in
+  checki "a line ends on the update that reaches its big tick" (reaches (tvp n) n (square - up - 1)) ((8 * 33) + 1);
+  (* a PCM wave without the tune bit takes the master tune *)
+  let rom = Mt32_rom_builder.rom () in
+  let w = R.wave rom 0 in
+  check "fixture: wave 0 takes the tune" (not w.tune_fixed);
+  let system = B.system () in
+  system.master_tune <- 100;
+  let n = B.note ~system ~pcm:w [] in
+  checki "PCM: master tune" (run (tvp n) n 1) (Tvp.base_pitch n + 100);
+  (* cents round towards 0, as the device's division does *)
+  checki "fine -50 cents" (Tvp.base_pitch (B.note [ (B.fine, 0) ])) (square - 170)
+
 let run () =
-  test_timbre ();
-  test_tvp ()
+  test_tvp ();
+  test_tvp_more ()

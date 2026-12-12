@@ -26,7 +26,7 @@ let fastest = 127
 let jump_to ~target ~from = if target >= from then down lor fastest else fastest
 
 (* The attenuation of a level with the ramp's fraction bits: 65544 less
-   the level in 1/4096 octave (Munt Partial.cpp:271-276) *)
+   the level in 1/4096 octave (Munt Partial.cpp:282) *)
 let silent = 65544
 let amp_shift = R.fraction_bits - 8
 

@@ -80,15 +80,25 @@ let partial_size = 58
 let partials = 4
 let size = common_size + (partials * partial_size)
 
-(* The ranges of the fields *)
+(* The ranges of the fields (Munt Structures.h:47-109) *)
 let percent = 100
 let point_max = 127
 let keyfollow_max = 16
 let time_keyfollow_max = 4
+let switch_max = 1
+let coarse_max = 96 (* C1-C9 *)
+let waveform_max = 3 (* bit 0 sawtooth, bit 1 the second PCM bank *)
+let pcm_max = 127
+let signed_7_max = 14 (* -7 to +7 *)
+let depth_max = 10
+let resonance_max = 30
+let tva_bias_level_max = 12 (* -12 to 0 *)
+let structure_max = 12
+let partial_bits_max = 0x0F
 
 (* The manual gives 0-3. Munt's comment says 0-100 (Structures.h:70),
    and its note says the CM-32L's limit table clips it to 3 while the
-   first MT-32s do something else for 4 and up (TVP.cpp:141-143). Not
+   first MT-32s do something else for 4 and up (TVP.cpp:144-145). Not
    checked with a real control ROM's limit table. *)
 let pitch_velocity_max = 3
 
@@ -103,18 +113,18 @@ let byte r top =
 let bytes r n top = Array.init n (fun _ -> byte r top)
 
 let wg r =
-  let coarse = byte r 96 in
+  let coarse = byte r coarse_max in
   let fine = byte r percent in
   let pitch_keyfollow = byte r keyfollow_max in
-  let bender = byte r 1 = 1 in
-  let waveform = byte r 3 in
-  let pcm_wave = byte r 127 in
+  let bender = byte r switch_max = 1 in
+  let waveform = byte r waveform_max in
+  let pcm_wave = byte r pcm_max in
   let pulse_width = byte r percent in
-  let pulse_velocity = byte r 14 in
+  let pulse_velocity = byte r signed_7_max in
   { coarse; fine; pitch_keyfollow; bender; waveform; pcm_wave; pulse_width; pulse_velocity }
 
 let pitch_env r =
-  let depth = byte r 10 in
+  let depth = byte r depth_max in
   let velocity = byte r pitch_velocity_max in
   let time_keyfollow = byte r time_keyfollow_max in
   let times = bytes r 4 percent in
@@ -129,10 +139,10 @@ let pitch_lfo r =
 
 let tvf r =
   let cutoff = byte r percent in
-  let resonance = byte r 30 in
+  let resonance = byte r resonance_max in
   let keyfollow = byte r keyfollow_max in
   let bias_point = byte r point_max in
-  let bias_level = byte r 14 in
+  let bias_level = byte r signed_7_max in
   let env_depth = byte r percent in
   let env_velocity = byte r percent in
   let depth_keyfollow = byte r time_keyfollow_max in
@@ -157,9 +167,9 @@ let tva r =
   let level = byte r percent in
   let tva_velocity = byte r percent in
   let bias_point1 = byte r point_max in
-  let bias_level1 = byte r 12 in
+  let bias_level1 = byte r tva_bias_level_max in
   let bias_point2 = byte r point_max in
-  let bias_level2 = byte r 12 in
+  let bias_level2 = byte r tva_bias_level_max in
   let tva_time_keyfollow = byte r time_keyfollow_max in
   let time_velocity = byte r time_keyfollow_max in
   let tva_times = bytes r 5 percent in
@@ -189,9 +199,9 @@ let parse s at =
   if at < 0 || at + size > String.length s then invalid_arg "Midi_mt32_timbre.parse: too short";
   let name = String.sub s at name_size in
   let r = { s; at = at + name_size } in
-  let first = structure (byte r 12) in
-  let second = structure (byte r 12) in
-  let mute = byte r 15 in
-  let sustains = byte r 1 = 0 in
+  let first = structure (byte r structure_max) in
+  let second = structure (byte r structure_max) in
+  let mute = byte r partial_bits_max in
+  let sustains = byte r switch_max = 0 in
   let partials = Array.init partials (fun _ -> partial r) in
   { name; pairs = (first, second); plays = Array.init 4 (fun i -> (mute lsr i) land 1 = 1); sustains; partials }

@@ -57,6 +57,23 @@ let duration_max = 32767
 let span_bits = 12
 let delta_max = 32767
 
+(* The device keeps a line's change per big tick in 15 bits: the size
+   of the change shifted left until its top bit is bit 15, times 2^14,
+   over the divisor, with a right shift that undoes the scaling. A point
+   on the line is the target less the big ticks still to go times that
+   change. When the shift passes 13 the big ticks to go lose their low
+   bits first, so the line moves in steps and can start a few units from
+   the present offset (Munt TVP.cpp:282-319, 352-370). *)
+let top_bit = 15
+let rate_bits = 14
+let shift_extra = 2
+let ticks_shift_max = 13
+
+(* the left shift that brings the top bit of [size] (1-32767) to bit 15 *)
+let leading_shift size =
+  let rec go n = if size lsl n >= 1 lsl top_bit then n else go (n + 1) in
+  go 0
+
 (* Phases: 0 start, 1-3 towards L1-L3, then the LFO in phase 3; 5 the
    note-off, 6 towards L4 and held *)
 let lfo_phase = 3
@@ -74,13 +91,12 @@ type t = {
   mutable key_time : int;
   mutable time : int; (* timer ticks *)
   mutable countdown : int; (* samples to the next update *)
-  (* the straight line under way: from [from] to [towards], reached at
-     big tick [until], over [span] / 4096 big ticks *)
-  mutable from : int;
+  (* the line under way: to [towards] at big tick [until], changing by
+     [rate] / 2^[shift] a big tick *)
   mutable towards : int;
   mutable until : int;
-  mutable span : int;
-  mutable rising : bool;
+  mutable rate : int;
+  mutable shift : int;
   mutable pitch : int;
 }
 
@@ -94,11 +110,10 @@ let create () =
     key_time = 0;
     time = 0;
     countdown = 0;
-    from = 0;
     towards = 0;
     until = 0;
-    span = 1;
-    rising = false;
+    rate = 0;
+    shift = 0;
     pitch = 0;
   }
 
@@ -115,11 +130,10 @@ let reset t (n : N.t) =
   t.key_time <- N.key_time ~keyfollow:e.time_keyfollow n.key;
   t.time <- 0;
   t.countdown <- 0;
-  t.from <- t.current;
   t.towards <- t.current;
   t.until <- 0;
-  t.span <- 1;
-  t.rising <- false;
+  t.rate <- 0;
+  t.shift <- 0;
   t.pitch <- t.base
 
 let update t (n : N.t) =
@@ -131,28 +145,28 @@ let update t (n : N.t) =
   let bend = if n.partial.wg.bender then n.part.bend else 0 in
   t.pitch <- max 0 (min pitch_max (t.base + t.current + tune + bend))
 
-(* A straight line from the present offset to [towards] over duration
-   [d] 1-127: 2^((d - 1) / 8) x the divisor of (d - 1) mod 8, / 4096,
-   big ticks (Munt TVP.cpp:282-319). A change wider than 32767 is cut
-   to it, as the device's 16-bit delta is. *)
+(* A line from the present offset to [towards] over duration [d]: the
+   divisor of (d - 1) mod 8 x 2^((d - 1) / 8) / 4096 big ticks, at most
+   32767. A change wider than 32767 is cut to it, as the device's 16-bit
+   delta is. *)
 let glide t ~towards d =
   let d = d - 1 in
-  let span = T.pitch_divisor (d land 7) lsl (d lsr 3) in
+  let divisor = T.pitch_divisor (d land 7) and upper = d lsr 3 in
   let delta = max (-delta_max) (min delta_max (towards - t.current)) in
-  t.from <- towards - delta;
+  let size = abs delta in
+  let left = if size = 0 then 0 else leading_shift size in
+  let rate = (size lsl (rate_bits + left)) / divisor in
   t.towards <- towards;
-  t.span <- span;
-  t.rising <- delta > 0;
-  t.until <- big_tick t + min duration_max (span asr span_bits)
-
-let floor_div a b = if a >= 0 then a / b else -(((-a) + b - 1) / b)
+  t.rate <- (if delta < 0 then -rate else rate);
+  t.shift <- left + upper + shift_extra;
+  t.until <- big_tick t + min duration_max ((divisor lsl upper) asr span_bits)
 
 let rec reached t (n : N.t) =
   t.current <- t.target + t.lfo;
   if t.phase = lfo_phase then begin
     let l = n.partial.pitch_lfo in
     let swing = (((n.part.modulation * l.modulation) asr lfo_shift) + l.lfo_depth) lsl 1 in
-    t.lfo <- (if t.rising then -swing else swing);
+    t.lfo <- (if t.rate > 0 then -swing else swing);
     glide t ~towards:(t.target + t.lfo) (lfo_rate_top - l.rate);
     update t n
   end
@@ -175,10 +189,14 @@ let process t (n : N.t) =
   if t.phase = 0 then reached t n
   else if t.phase = decay_phase then next_phase t n
   else
-    let left = t.until - big_tick t in
-    if left <= 0 then reached t n
+    (* big ticks past the end: negative while the line runs *)
+    let past = big_tick t - t.until in
+    if past >= 0 then reached t n
     else begin
-      t.current <- t.towards - floor_div ((left * (t.towards - t.from)) lsl span_bits) t.span;
+      let past, shift =
+        if t.shift > ticks_shift_max then (past asr (t.shift - ticks_shift_max), ticks_shift_max) else (past, t.shift)
+      in
+      t.current <- t.towards + ((past * t.rate) asr shift);
       update t n
     end
 

@@ -26,7 +26,7 @@ type t = {
   pcm : Midi_mt32_rom.wave option;  (** the wave of a PCM partial *)
   rhythm_level : int option;  (** a rhythm key's output level, 0-100 *)
   ring_slave : bool;  (** the second partial of a ring-modulated pair *)
-  fine_tune : int;  (** the patch's fine tune, 0-100 cents, 50 adds nothing *)
+  fine_tune : int;  (** the patch's fine tune, 0-100 for -50 to +50 cents *)
   part : part;
   system : system;
 }

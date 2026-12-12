@@ -10,10 +10,11 @@
     The envelope adds its levels L1-L4 (0-100) to the basic level and
     moves to each in its time T1-T4: a ramp whose speed is
     [time_log distance - time], so that a time t takes about
-    2^(7 + t / 8) samples whatever the distance. The velocity shortens
-    T1, the key the others. L4 is held while the note sounds, and
-    follows the volume; a note-off falls to 0 in T5. An L4 of 0 ends
-    the note once the levels before it are passed. *)
+    2^(7 + t / 8) samples whatever the distance. The velocity changes
+    T1 and the key T2-T4: shorter above the middle, longer below. L4 is
+    held while the note sounds, and follows the volume; a note-off falls
+    to 0 in T5, which neither changes. An L4 of 0 ends the note once the
+    levels before it are passed. *)
 
 type t
 
@@ -35,8 +36,8 @@ val start_decay : t -> Midi_mt32_note.t -> unit
 (** Note-off: falls to 0 in T5, unless already falling. *)
 
 val start_abort : t -> unit
-(** Falls at the fastest speed to level 64, then ends: the device frees
-    a partial this way. *)
+(** Moves at the fastest speed to level 64, down or up, then ends: the
+    device frees a partial this way. *)
 
 val playing : t -> bool
 (** False once the envelope has ended. *)

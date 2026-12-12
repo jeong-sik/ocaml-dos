@@ -20,7 +20,7 @@ let middle_key = 60
 let key_time_bits = 5
 let key_time ~keyfollow key = if keyfollow = 0 then 0 else (key - middle_key) asr (key_time_bits - keyfollow)
 
-(* Munt TVA.cpp:72-89, TVF.cpp:67-80 *)
+(* Munt TVA.cpp:72-86, TVF.cpp:70-86 *)
 let above_bit = 0x40
 let point_mask = above_bit - 1
 let lowest_point_key = 33

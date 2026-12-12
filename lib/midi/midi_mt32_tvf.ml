@@ -17,13 +17,13 @@ let fastest = 127
 let jump_to ~target ~from = if target >= from then down lor fastest else fastest
 let fall time = if time = 0 then 1 else down lor (down - time)
 
-(* The base cutoff, in 1/16 of a level until the end (Munt TVF.cpp:58-103) *)
+(* The base cutoff, in 1/16 of a level until the end (Munt TVF.cpp:58-111) *)
 let per_cutoff = 16
 let cutoff_offset = 800
-let pitch_room = 3584 (* the base cutoff stays below the pitch / 16 plus this *)
+let pitch_room = 3584 (* a cutoff of 0 or more keeps cutoff + pitch / 16 at this or under *)
 let pitch_shift = 4
 let lowest = -2048
-let rounding = 2056
+let rounding = 2056 (* level 128 (2048) and half a level's rounding (8) *)
 let level_max = 255
 
 let base_of (n : N.t) ~base_pitch =
@@ -34,7 +34,8 @@ let base_of (n : N.t) ~base_pitch =
   let c = if c >= 0 then c - max 0 ((base_pitch asr pitch_shift) + c - pitch_room) else max lowest c in
   min level_max ((c + rounding) asr pitch_shift)
 
-(* The envelope's depth for a note: (v x s / 64 + 109 - s + key / 2^(4 - k)) x depth / 64 *)
+(* The envelope's depth for a note:
+   (v x s / 64 + 109 - s + (key - 60) / 2^(4 - k)) x depth / 64 *)
 let depth_base = 109
 let depth_shift = 6
 let key_shift = 4
