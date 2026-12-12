@@ -129,7 +129,7 @@ let test_ports () =
   check_int "a cycle before the first drain: full" (Dos_ports.port_in p status_port) full;
   advance dss (drain_cycle 1);
   check_int "at the first drain: room" (Dos_ports.port_in p status_port) 0;
-  check "beside an SB16 and the Tandy chip" (Option.is_some (Dos_ports.lpt_dac (ports (Dos_machine.create ~lpt_dac:L.Covox ~tandy_sound:true ~sound_blaster:Dos_sb.Sb2 ()))))
+  check "beside an SB 2.0 and the Tandy chip" (Option.is_some (Dos_ports.lpt_dac (ports (Dos_machine.create ~lpt_dac:L.Covox ~tandy_sound:true ~sound_blaster:Dos_sb.Sb2 ()))))
 
 (* ---------- sound ---------- *)
 
@@ -183,9 +183,11 @@ let rec gcd a b = if b = 0 then a else gcd b (a mod b)
 let k = rate / gcd cpu_hz rate
 let late = k * cpu_hz / rate
 
-let test_late_start kind name =
+let test_late_start ?(reads = true) kind name =
+  let seed = Hashtbl.hash name in
+  let name = if reads then name else name ^ " without status reads" in
   let until = (2 * late) + 12_345 in
-  let writes = script ~seed:(Hashtbl.hash name) ~until in
+  let writes = script ~seed ~until in
   let before = List.filter (fun (c, _, _) -> c <= late) writes
   and after = List.filter (fun (c, _, _) -> c > late) writes in
   let machine () = Dos_machine.create ~lpt_dac:kind () in
@@ -198,13 +200,15 @@ let test_late_start kind name =
       run early [ w ];
       Array.iter (fun v -> Buffer.add_int16_le taken v) (take ep ~cycle);
       (* a status read pulls the machine's FIFO, never the listener's *)
-      ignore (Dos_ports.port_in ep status_port))
+      if reads then ignore (Dos_ports.port_in ep status_port))
     writes;
   Array.iter (fun v -> Buffer.add_int16_le taken v) (take ep ~cycle:until);
   let from_start = samples (Buffer.to_bytes taken) in
   let later = machine () in
   let lp = ports later in
-  let read_status m = List.iter (fun w -> run m [ w ]; ignore (Dos_ports.port_in (ports m) status_port)) in
+  let read_status m =
+    List.iter (fun w -> run m [ w ]; if reads then ignore (Dos_ports.port_in (ports m) status_port))
+  in
   read_status later before;
   let at_late = save_exn later in
   Dos_ports.start_audio lp ~rate ~cycle:late;
@@ -224,7 +228,8 @@ let test_late_start kind name =
     (from_late = Array.sub from_start k (Array.length from_start - k));
   let saved = save_exn off in
   check (name ^ ": sound on from the start or off, the same snapshot") (save_exn early = saved);
-  check (name ^ ": sound on late or off, the same snapshot") (save_exn later = saved)
+  check (name ^ ": sound on late or off, the same snapshot") (save_exn later = saved);
+  from_start
 
 (* ---------- snapshot ---------- *)
 
@@ -297,8 +302,10 @@ let () =
   test_ports ();
   test_covox_sound ();
   test_disney_sound ();
-  test_late_start L.Disney "Disney";
-  test_late_start L.Covox "Covox";
+  let with_reads = test_late_start L.Disney "Disney" in
+  let without = test_late_start ~reads:false L.Disney "Disney" in
+  check "status reads leave the samples" (with_reads = without);
+  ignore (test_late_start L.Covox "Covox");
   test_snapshot ();
   test_program ();
   if !failed > 0 then begin

@@ -794,8 +794,8 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 - 8087 코프로세서가 없다.
 - 소리는 PC 스피커, Sound Blaster 8비트 PCM(직접 DAC 10h, DMA)과 ADPCM
   2·2.6·4비트(RFC 0008), SB Pro 2 의 스테레오 PCM, OPL2·OPL3, Tandy 3음, Covox·Disney Sound Source 만 낸다(`dosboot
-  --audio-out`, `dosplay --audio-cmd`). OPL 의 CSM 모드는 없다. DAC 값과 OPL
-  합성기 상태는 스냅숏에 들지 않는다. 되살린 DSP 는 80h(쉼)에서 시작한다.
+  --audio-out`, `dosplay --audio-cmd`). OPL 의 CSM 모드는 없다. SB 의 DAC 값과
+  OPL 합성기 상태는 스냅숏에 들지 않는다. 되살린 DSP 는 80h(쉼)에서 시작한다.
   SB 2.0 은 ADPCM 해독 상태도 담지 않아서, 되살린 ADPCM 흐름은 다음 참조
   바이트까지 값이 어긋난다. 참조 바이트는 새 전송 명령(75h·77h·17h·7Dh·7Fh·1Fh)만
   보낸다. SB Pro 2 는 해독 상태와 스테레오 좌우 순번을 담는다. 울리던 OPL 음은 다음

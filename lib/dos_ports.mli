@@ -132,8 +132,9 @@ val plug_lpt_dac : t -> Dos_lpt_dac.t option -> unit
 val pulled_in_time : t -> cycle:int -> bool
 (** 포트에 접근할 때만 당기는 장치(Tandy 칩, Disney 의 FIFO)가 포트 쪽
     시각과 [cycle](CPU 사이클) 가운데 이른 쪽을 넘어 세지 않았는지. 장치가
-    없으면 [true]. 넘어 센 장치는 다음 접근이나 소리를 켤 때
-    [Invalid_argument] 를 낸다. 스냅숏이 저장과 되살리기 때 묻는다. *)
+    없으면 [true]. 넘어 센 Tandy 칩은 다음 쓰기나 소리를 켤 때, 넘어 센
+    FIFO 는 다음 37Ah 쓰기나 379h 읽기 때 [Invalid_argument] 를 낸다.
+    스냅숏이 저장과 되살리기 때 묻는다. *)
 
 val opl : t -> Dos_opl.t
 (** FM 칩의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도
