@@ -219,6 +219,9 @@ let create profile =
   let now = power_on profile in
   { now; power = copy_areas now; profile; tuned = false }
 
+(* The power-on areas are only read, so a copy shares them. *)
+let copy t = { t with now = copy_areas t.now }
+
 let profile t = t.profile
 
 let reset t =

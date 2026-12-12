@@ -14,15 +14,9 @@
     and key 0, so that either cuts 71 short (Munt Part.cpp:420-428; Munt notes that
     for 71 the MT-32 does not, only later models do).
 
-    {b Controllers} (Synth.cpp:1241-1300): 1 modulation; 6 data entry
-    sets the bender range (at most 24) once RPN 0 is chosen with 100
-    and 101 and no NRPN with 98 or 99 since; 7 volume (x 100 / 127,
-    written into the patch temp); 10 pan (x 8 / 68, written into the
-    patch temp, which the rhythm keys do not read); 11 expression
-    (x 100 / 127); 64 hold pedal (64 and above press it); 121 resets
-    modulation, expression, bend and the pedal; 123 all notes off;
-    124-127 lift the pedal and all notes off. Others do nothing, 120
-    (all sound off) included. *)
+    {b Settings.} What a message leaves behind, controllers and memory,
+    is {!Midi_mt32_settings}'s; here are the notes it starts and stops.
+    The rhythm keys do not read the patch temp's pan. *)
 
 type t
 
@@ -30,6 +24,8 @@ val create : Midi_mt32_rom.t -> t
 (** The device at power-on, silent. *)
 
 val memory : t -> Midi_mt32_memory.t
+
+val settings : t -> Midi_mt32_settings.t
 
 val note_on : t -> part:int -> key:int -> velocity:int -> unit
 (** [velocity] 1-127. A PCM partial names one of 128 waves, or of 256

@@ -88,6 +88,7 @@ let create () =
   power_on t;
   t
 
+let copy t = { t with ctl = Array.copy t.ctl; key_press = Array.copy t.key_press }
 let program t = t.program
 let bank t = t.bank
 

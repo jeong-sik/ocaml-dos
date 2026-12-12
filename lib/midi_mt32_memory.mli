@@ -63,6 +63,8 @@ val create : Midi_mt32_profile.t -> t
     on the profile's programs, MIDI channels 2-10 for parts 1-8 and
     rhythm. *)
 
+val copy : t -> t
+
 val profile : t -> Midi_mt32_profile.t
 
 val sysex : t -> string -> outcome
