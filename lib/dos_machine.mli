@@ -38,8 +38,7 @@ val create :
     프로그램·볼륨·벤드, MT-32 의 메모리(SysEx 로 올린 음색 포함)다. 소리를
     켜든 끄든 같고 스냅숏의 끝 기록(태그 4)에 든다. 소리는 {!start_audio}
     에 준 음원이 내고, 그 음원은 이 설정에서 시작한다. [midi] 가 없으면
-    MIDI 바이트는 소리를 켰을 때만 음원이 듣고, 기계에는 아무것도 남지
-    않는다.
+    MIDI 바이트는 아무것도 남기지 않고 소리도 내지 않는다.
 
     [sound_blaster] 를 주면(기본 아님) 220h·IRQ 7·DMA 1 에 그 Sound Blaster 를
     꽂는다([Dos_sb.Sb2] 는 SB 2.0, [Dos_sb.Sb_pro2] 는 FM 이 OPL3 인 SB Pro 2,
