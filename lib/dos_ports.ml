@@ -83,7 +83,8 @@ type audio = {
   (** [lpt] 의 사본. 렌더가 빠짐마다 걷고, 378h·37Ah 에 쓸 때마다 다시 베낀다 *)
   mutable gus_copy : Dos_gus.t option;
   (** [gus] 의 사본({!Dos_gus.listen}). DRAM 은 카드와 같이 쓴다. 렌더가
-      프레임마다 걷고, 3X5 에 쓸 때마다 다시 베낀다 *)
+      프레임마다 걷고, 음성 레지스터·0Eh·4Ch 에 쓸 때마다 다시 베낀다
+      ({!Dos_gus.sound_register}) *)
   mutable gus_level : (int * int) option;
   (** 사본의 지금 레벨. 프레임, 다시 베끼기, DRAM 쓰기가 지운다 *)
 }
@@ -512,8 +513,12 @@ let pulled_in_time t ~cycle =
     match t.lpt with
     | None -> true
     | Some dac -> Dos_lpt_dac.drained dac <= Dos_lpt_dac.drains_by ~cpu_hz:(cpu_hz t) by
+  and gus_ok =
+    match t.gus with
+    | None -> true
+    | Some g -> Dos_gus.in_time g ~hz:(cpu_hz t) ~cycle:by
   in
-  tandy_ok && lpt_ok
+  tandy_ok && lpt_ok && gus_ok
 let opl t = t.opl
 
 (* Sound Blaster 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
@@ -631,9 +636,9 @@ let render_audio t ~until =
         (Dos_audio.sb_level (Dos_lpt_dac.output g), if Dos_lpt_dac.waiting g then next () else max_int)
     in
     (* the GUS's copy walks its frames up to [c]; its level holds until
-       the next frame, or until a DRAM write or a 3X5 write splits the
+       the next frame, or until a DRAM write or a retake splits the
        render. A copy in reset or with its DACs off stays silent until a
-       3X5 write copies the card again, so it is not walked. *)
+       4Ch write copies the card again, so it is not walked. *)
     let gus c =
       match a.gus_copy with
       | None -> (0, 0, max_int)
@@ -854,9 +859,9 @@ let lpt_port_out t p v =
   | Some _ | None -> false
 
 (* 240h-24Fh and 340h-347h: the GUS (RFC 0008). An access first runs the
-   card's events up to now; a 3X5 write, which writes a register, first
-   makes the sound so far, then copies the card again for the listener.
-   Every access may move the IRQ line. *)
+   card's events up to now; a 3X5 write to a voice register, 0Eh or 4Ch
+   first makes the sound so far, then copies the card again for the
+   listener. Every access may move the IRQ line. *)
 let gus_low_ports = 0x10
 let gus_high_offset = 0x100
 let gus_high_ports = 0x08
@@ -1136,7 +1141,7 @@ let write_state w t =
         opl_t2_count; opl_t1_at; opl_t2_at; opl_t1_exp; opl_t2_exp; opl; pit2; mpu;
         tandy = _ (* an end record: Dos_snapshot writes it after the mouse *);
         lpt = _ (* likewise *);
-        gus = _ (* not saved yet: RFC 0008 stage 6d writes it as end record tag 3 *);
+        gus = _ (* likewise *);
         gus_line = _ (* the card's line *);
         audio = _ (* an observer, not machine state *) } = t
   in

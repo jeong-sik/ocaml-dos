@@ -23,7 +23,7 @@ val check_sound_cards :
 
 val create :
   ?model:Cpu86.model -> ?speed:Dos_ports.speed -> ?mpu401:bool -> ?tandy_sound:bool ->
-  ?lpt_dac:Dos_lpt_dac.kind -> ?sound_blaster:Dos_sb.model -> unit -> t
+  ?lpt_dac:Dos_lpt_dac.kind -> ?gus:bool -> ?sound_blaster:Dos_sb.model -> unit -> t
 (** [model] 은 기본이 [I80286] 이다. [I80386] 이면 게스트가 32 비트 레지스터,
     FS·GS, 0Fh 명령을 쓰고, CPU 판별이 386 을 본다. [speed] 를 주지 않으면
     IBM PC 의 4.77MHz 다.
@@ -49,7 +49,14 @@ val create :
 
     [lpt_dac] 를 주면(기본 아님) LPT1(378h-37Ah)에 Covox 나 Disney Sound
     Source 를 꽂고({!Dos_lpt_dac}, RFC 0008) BDA 0040:0008 에 378h 를 둔다.
-    장비 워드는 원래 프린터 하나를 센다. 다른 카드와 함께 꽂을 수 있다. *)
+    장비 워드는 원래 프린터 하나를 센다. 다른 카드와 함께 꽂을 수 있다.
+
+    [gus] 면(기본 아님) 240h·340h 에 Gravis UltraSound 의 GF1 을 꽂는다
+    ({!Dos_gus}, RFC 0008). IRQ 5, DMA 3, 표본 RAM 1MB 다. 프로그램을 실을 때
+    루트 환경에 [ULTRASND=240,3,3,5,5] 와 [ULTRADIR=C:\ULTRASND] 를 둔다. 그
+    폴더는 만들지 않는다: 음색 파일([*.PAT])은 운영자가 [C:\ULTRASND\MIDI] 에
+    넣는다(DMX·ULTRAMID 가 [%ULTRADIR%\MIDI] 에서 찾는다). 다른 카드와 함께
+    꽂을 수 있다. *)
 
 (** {1 적재} *)
 

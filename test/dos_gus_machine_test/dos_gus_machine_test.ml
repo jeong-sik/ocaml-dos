@@ -1,4 +1,4 @@
-(* RFC 0008 stage 6c: the GUS in the machine (the card on its own:
+(* RFC 0008 stages 6c and 6d: the GUS in the machine (the card on its own:
    test/dos_gus_test and test/dos_gus_voice_test). Ports 240h-24Fh and
    340h-347h reach a plugged card; its line asks IRQ 5 on its rise and
    withdraws an untaken ask on its fall; a guest's handler takes each
@@ -7,7 +7,9 @@
    change later in the same step comes first in the step's order; sound
    turned on late gives the samples it would have given from the start,
    however often they are taken, and sound on or off leaves the card and
-   the machine alike. *)
+   the machine alike. Dos_machine.create ~gus plugs the card and the root
+   environment names it; a guest finds it by the SDK's DRAM probe; the
+   snapshot carries it as device record 3. *)
 
 module G = Dos_gus
 
@@ -53,6 +55,7 @@ let dacs_off = 0x05
 let stopped = 0x01
 let loop = 0x08
 let both_ways = 0x18
+let wave_irq = 0x20
 let full = 0xFFF0
 let one = 0x0400
 let center = 7
@@ -84,17 +87,31 @@ let poke m a v =
   reg8 m r_dram_high (a lsr 16);
   out m G.dram_port v
 
-let gus_machine ?sound_blaster () =
-  let m = Dos_machine.create ?sound_blaster () in
-  Dos_ports.plug_gus (ports m) (Some (G.create ()));
-  m
+let gus_machine ?sound_blaster () = Dos_machine.create ~gus:true ?sound_blaster ()
+
+let save_exn m =
+  match Dos_snapshot.save m with
+  | Ok s -> s
+  | Error e -> failwith (Dos_snapshot.save_error_to_string e)
+
+let restore_exn s =
+  match Dos_snapshot.restore s with
+  | Ok m -> m
+  | Error e -> failwith (Dos_snapshot.error_to_string e)
+
+let snapshot_header_len = String.length "OCAML-DOS-SNAPSHOT\000" + 8 + 32 + 16
+let payload s = String.sub s snapshot_header_len (String.length s - snapshot_header_len)
+let with_payload s p = String.sub s 0 (snapshot_header_len - 16) ^ Digest.string p ^ p
+let corrupt s = match Dos_snapshot.restore s with Error (Dos_snapshot.Corrupt _) -> true | Ok _ | Error _ -> false
 
 let card m = match Dos_ports.gus (ports m) with Some g -> g | None -> failwith "no GUS"
 
-let card_bytes m =
+let record_of g =
   let w = Dos_snap_codec.writer () in
-  G.write_state w (card m);
+  G.write_state w g;
   Dos_snap_codec.contents w
+
+let card_bytes m = record_of (card m)
 
 (* The machine at [cycle]: the CPU's count and the port side's time
    together, as a step leaves them. *)
@@ -296,7 +313,7 @@ let guest =
   in
   code ^ String.make (handler_at - 0x100 - String.length code) '\x90' ^ handler
 
-let test_guest_irq () =
+let guest_machine () =
   let m = gus_machine () in
   Dos_machine.load_com m guest;
   let cpu = Dos_machine.cpu_of m in
@@ -310,14 +327,43 @@ let test_guest_irq () =
   reg8 m r_timer1 0x00;
   out m G.timer_control_port timer_command;
   out m G.timer_data_port start_timer1;
+  m
+
+let run_to m until =
+  let cpu = Dos_machine.cpu_of m in
+  while Cpu86.cycles cpu < until do
+    ignore (Dos_machine.step m)
+  done
+
+let save_points = 24
+
+let test_guest_irq () =
+  let m = guest_machine () in
+  let cpu = Dos_machine.cpu_of m in
+  let cs = Cpu86.seg cpu 1 in
+  let start = Cpu86.cycles cpu in
   let first = G.due_at (card m) ~hz:cpu_hz in
   let period = 256 * 80 * cpu_hz / 1_000_000 in
   let until = first + (4 * period) + (period / 2) in
-  while Cpu86.cycles cpu < until do
-    ignore (Dos_machine.step m)
-  done;
+  run_to m until;
   check_int "five expiries, five IRQs taken" (Bytes.get_uint8 m.Dos_state.mem ((cs * 16) + count_at)) 5;
-  check "the handler cleared the last one" (not (G.irq_line (card m)))
+  check "the handler cleared the last one" (not (G.irq_line (card m)));
+  (* saved anywhere on the way (before an expiry, with the line up and
+     the ask waiting, inside the handler), restored, run on: the same
+     machine at the end *)
+  let final = save_exn m in
+  let differ =
+    List.filter
+      (fun i ->
+        let at = start + (i * (until - start) / save_points) in
+        let m = guest_machine () in
+        run_to m at;
+        let r = restore_exn (save_exn m) in
+        run_to r until;
+        save_exn r <> final)
+      (List.init save_points Fun.id)
+  in
+  check_int "saved and restored on the way: the same machine at the end" (List.length differ) 0
 
 (* ---------- sound ---------- *)
 
@@ -488,7 +534,7 @@ let test_dsp_order () =
   check "and not before" (List.for_all (fun i -> with_dsp.(i) = 0) before);
   let off, _, _ = go ~dsp:true ~sound:false ~steps:once in
   check "sound on or off: the same card" (card_bytes m = card_bytes off);
-  check "sound on or off: the same machine" (Dos_snapshot.save m = Dos_snapshot.save off);
+  check "sound on or off: the same machine" (save_exn m = save_exn off);
   (* units just after a DSP byte that changes the level *)
   let go ~steps = order_run ~dsp:true ~sound:true ~bytes:swinging ~upload_at:(e - 4) ~steps ~first ~e () in
   let _, s, once_after = go ~steps:once in
@@ -603,7 +649,135 @@ let test_late_start () =
   check "turned on late, the samples a start at 0 gives from there"
     (from_late = Array.sub often k (Array.length often - k));
   check "sound on or off: the same card" (card_bytes m0 = card_bytes off && card_bytes ml = card_bytes off);
-  check "sound on or off: the same machine" (Dos_snapshot.save m0 = Dos_snapshot.save off)
+  check "sound on or off: the same machine" (save_exn m0 = save_exn off)
+
+(* ---------- the machine's card (6d) ---------- *)
+
+let root_env_at = 0x500 * 16
+
+(* the root environment's strings, up to the empty one *)
+let root_env m =
+  let mem = m.Dos_state.mem in
+  let rec stop i = if Bytes.get mem i = '\000' && Bytes.get mem (i + 1) = '\000' then i + 2 else stop (i + 1) in
+  Bytes.sub_string mem root_env_at (stop root_env_at - root_env_at)
+
+let ultrasnd = "ULTRASND=240,3,3,5,5\000ULTRADIR=C:\\ULTRASND\000"
+
+let test_create () =
+  let plain = Dos_machine.create () in
+  check "no ?gus: no card" (Dos_ports.gus (ports plain) = None);
+  Dos_machine.load_com plain "\xEB\xFE";
+  check_int "no ?gus: 2X6 reads FFh" (inp plain G.irq_status_port) unanswered;
+  check "no ?gus: the environment as before" (root_env plain = "COMSPEC=C:\\COMMAND.COM\000\000");
+  let m = gus_machine () in
+  Dos_machine.load_com m "\xEB\xFE";
+  check "?gus: the card answers" (inp m G.irq_status_port = 0);
+  check "?gus: ULTRASND and ULTRADIR" (root_env m = "COMSPEC=C:\\COMMAND.COM\000" ^ ultrasnd ^ "\000");
+  let m = Dos_machine.create ~mpu401:true ~gus:true ~sound_blaster:Dos_sb.Sb16 () in
+  Dos_machine.load_com m "\xEB\xFE";
+  check "with an SB16 and an MPU-401: BLASTER, then ULTRASND"
+    (root_env m = "COMSPEC=C:\\COMMAND.COM\000BLASTER=A220 I7 D1 H5 T6 P330\000" ^ ultrasnd ^ "\000")
+
+(* The SDK's probe: 4Ch <- 0 (reset), 4Ch <- 1, DRAM address 0 by 43h (a
+   word OUT to 3X4) and 44h, 3X7 <- 55h, then read 3X7 back and exit with
+   it: mov dx,343h; mov al,4Ch; out dx,al; mov dx,345h; mov al,0; out
+   dx,al; mov al,1; out dx,al; mov dx,343h; mov al,43h; out dx,al; mov
+   dx,344h; mov ax,0; out dx,ax; mov dx,343h; mov al,44h; out dx,al; mov
+   dx,345h; mov al,0; out dx,al; mov dx,347h; mov al,55h; out dx,al; in
+   al,dx; mov ah,4Ch; int 21h *)
+let probe =
+  "\xBA\x43\x03\xB0\x4C\xEE\xBA\x45\x03\xB0\x00\xEE\xB0\x01\xEE\xBA\x43\x03\xB0\x43\xEE"
+  ^ "\xBA\x44\x03\xB8\x00\x00\xEF\xBA\x43\x03\xB0\x44\xEE\xBA\x45\x03\xB0\x00\xEE"
+  ^ "\xBA\x47\x03\xB0\x55\xEE\xEC\xB4\x4C\xCD\x21"
+
+let probe_byte = 0x55
+let probe_steps = 1_000
+
+let test_probe () =
+  let run m =
+    Dos_machine.load_com m probe;
+    Dos_machine.run m ~max_steps:probe_steps;
+    check "the probe exits" (Dos_machine.exited m);
+    Dos_machine.exit_code m
+  in
+  check_int "a guest's DRAM probe: the byte back" (run (gus_machine ())) probe_byte;
+  check_int "no card: FFh back" (run (Dos_machine.create ())) unanswered
+
+(* a card set going: voices with end IRQs, timer 1 every tick, a DMA
+   upload under way *)
+let source_at = 0x30000
+let source_n = 20_000
+let dma_tc_flag = 0x40
+
+let going m =
+  Dos_machine.load_com m "\xEB\xFE";
+  advance m 0;
+  Bytes.blit_string (String.init source_n (fun i -> Char.chr ((i * 29) land 0xFF))) 0 m.Dos_state.mem source_at source_n;
+  timer1_every_tick m;
+  play m 0 ~from:0 ~until:1500 ~f:0x0C00 ~vol:full ~pan:3 ~control:(loop lor wave_irq);
+  play m 1 ~from:500 ~until:2900 ~f:0x0911 ~vol:0xE000 ~pan:12 ~control:(both_ways lor wave_irq);
+  upload m ~addr:source_at ~n:source_n ~dram:0 ~divisor:4
+
+let step_to m cycles =
+  let cpu = Dos_machine.cpu_of m in
+  List.iter
+    (fun c ->
+      advance m (max c (Cpu86.cycles cpu));
+      ignore (Dos_machine.step m))
+    cycles
+
+let strides ~seed ~from ~until =
+  let st = Random.State.make [| seed |] in
+  let rec go c acc = if c >= until then List.rev (until :: acc) else go (c + 1 + Random.State.int st 1_500) (c :: acc) in
+  go from []
+
+let test_snapshot () =
+  let plain = Dos_machine.create () and m = gus_machine () in
+  check "a fresh card follows the payload as record 3"
+    (payload (save_exn m) = payload (save_exn plain) ^ "\003" ^ card_bytes m);
+  let both = Dos_machine.create ~tandy_sound:true ~gus:true () in
+  let chip = match Dos_ports.tandy_sound (ports both) with Some c -> c | None -> failwith "no chip" in
+  let tandy = let w = Dos_snap_codec.writer () in Dos_sn76496.write_state w chip; Dos_snap_codec.contents w in
+  check "record 3 after record 1"
+    (payload (save_exn both) = payload (save_exn plain) ^ "\001" ^ tandy ^ "\003" ^ card_bytes both);
+  (* a card going, saved mid-upload, restored, both run on *)
+  let first = strides ~seed:4 ~from:1 ~until:300_000 and next = strides ~seed:5 ~from:300_001 ~until:700_000 in
+  let m = gus_machine () in
+  going m;
+  step_to m first;
+  let s = save_exn m in
+  check "saved mid-upload"
+    (let peek = restore_exn s in
+     out peek G.select_port r_dma;
+     inp peek G.data_high_port land dma_tc_flag = 0);
+  let r = restore_exn s in
+  check "restored: the same card" (card_bytes r = card_bytes m);
+  check "saved again: the same bytes" (save_exn r = s);
+  let sound m =
+    Dos_ports.start_audio (ports m) ~rate ~cycle:(Cpu86.cycles (Dos_machine.cpu_of m));
+    step_to m next;
+    take m ~cycle:700_000
+  in
+  let after_m = sound m and after_r = sound r in
+  check "restored: the same samples after" (after_r = after_m && Array.exists (( <> ) 0) after_m);
+  check "restored: the same machine after" (save_exn r = save_exn m);
+  (* refusals *)
+  check "record 3 twice is refused" (corrupt (with_payload s (payload s ^ "\003" ^ card_bytes m)));
+  check "record 3 before record 1 is refused"
+    (corrupt (with_payload s (payload (save_exn plain) ^ "\003" ^ card_bytes m ^ "\001" ^ tandy)));
+  check "a cut record 3 is refused"
+    (let c = card_bytes m in corrupt (with_payload s (payload (save_exn plain) ^ "\003" ^ String.sub c 0 (String.length c / 2))));
+  let ahead = G.create () in
+  let w p v = ignore (G.port_out ahead ~now:0 p v) in
+  w G.select_port r_reset;
+  w G.data_high_port running;
+  G.advance ahead ~hz:cpu_hz ~now:1_000_000_000 ~dma:(Dos_dma.create ()) ~mem:(Bytes.create 16);
+  check "a card counted past the machine's time is refused"
+    (corrupt (with_payload s (payload (save_exn plain) ^ "\003" ^ record_of ahead)));
+  let early = Dos_machine.create () in
+  Dos_ports.plug_gus (ports early) (Some ahead);
+  check "a machine with a card ahead of it is not saved"
+    (match Dos_snapshot.save early with Error _ -> true | Ok _ -> false)
 
 let () =
   test_ports ();
@@ -615,6 +789,9 @@ let () =
   test_dsp_order ();
   test_active_retake ();
   test_late_start ();
+  test_create ();
+  test_probe ();
+  test_snapshot ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;
     exit 1

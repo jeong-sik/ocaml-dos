@@ -129,7 +129,7 @@ let magic = "OCAML-DOS-SNAPSHOT\000"
    Format 45 also takes device records after the mouse (RFC 0008): a tag
    byte, then the device's state, tags rising, none for a device the
    machine lacks. Tag 1 is the Tandy sound chip, tag 2 the parallel-port
-   DAC. A machine without them
+   DAC, tag 3 the GUS. A machine without them
    writes the bytes it wrote before. *)
 let format_version = 45
 
@@ -260,17 +260,18 @@ let check_consistency t =
    none for a device the machine lacks, so a machine without them writes
    the bytes it wrote before. A tag this core does not know, one seen
    twice or one out of order is refused. *)
-type device = Tandy_sound | Lpt_dac
+type device = Tandy_sound | Lpt_dac | Gus
 
-let device_code = function Tandy_sound -> 1 | Lpt_dac -> 2
-let device_of_code = function 1 -> Some Tandy_sound | 2 -> Some Lpt_dac | _ -> None
+let device_code = function Tandy_sound -> 1 | Lpt_dac -> 2 | Gus -> 3
+let device_of_code = function 1 -> Some Tandy_sound | 2 -> Some Lpt_dac | 3 -> Some Gus | _ -> None
 
 let write_device_records w t =
   let record device write = C.put_u8 w ~what:"device record" C.byte (device_code device); write () in
   Option.iter (fun chip -> record Tandy_sound (fun () -> Dos_sn76496.write_state w chip))
     (Dos_ports.tandy_sound t.ports);
   Option.iter (fun dac -> record Lpt_dac (fun () -> Dos_lpt_dac.write_state w dac))
-    (Dos_ports.lpt_dac t.ports)
+    (Dos_ports.lpt_dac t.ports);
+  Option.iter (fun g -> record Gus (fun () -> Dos_gus.write_state w g)) (Dos_ports.gus t.ports)
 
 let read_device_records r t =
   let rec next last =
@@ -283,7 +284,8 @@ let read_device_records r t =
          let chip = Dos_sn76496.create () in
          Dos_sn76496.read_state r chip;
          Dos_ports.plug_tandy_sound t.ports (Some chip)
-       | Some Lpt_dac -> Dos_ports.plug_lpt_dac t.ports (Some (Dos_lpt_dac.read_state r)));
+       | Some Lpt_dac -> Dos_ports.plug_lpt_dac t.ports (Some (Dos_lpt_dac.read_state r))
+       | Some Gus -> Dos_ports.plug_gus t.ports (Some (Dos_gus.read_state r)));
       next code
     end
   in

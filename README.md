@@ -303,6 +303,12 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
   바로 소리다. Disney Sound Source 는 37Ah bit 3 이 1 에서 0 으로 내릴 때 378h 의
   바이트를 16칸 FIFO 에 넣고 7kHz 로 뺀다. 379h bit 6 이 가득 참이다. 소리 크기는
   SB 의 8비트 표본과 같다
+- **Gravis UltraSound**(`--gus`, 기본은 뺌, RFC 0008): 240h-24Fh·340h-347h 의
+  GF1, IRQ 5, DMA 3, 표본 RAM 1MB. 음성 32개가 켠 음성 수에 따라 617400/n Hz 로
+  돈다. 루트 환경에 `ULTRASND=240,3,3,5,5` 와 `ULTRADIR=C:\ULTRASND` 를 둔다.
+  음색 파일(`*.PAT`)은 저장소에 없다. DMX·ULTRAMID 로 음악을 내는 게임은
+  `%ULTRADIR%\MIDI` 에서 찾으므로, 운영자가 C: 의 `ULTRASND\MIDI` 폴더에 직접
+  넣는다. 2XB 의 IRQ·DMA 래치와 MIDI 포트는 받지 않는다
 - **PIT 채널 2**: 모드 0~5, 카운터 래치, 1·2바이트 접근, BCD. 포트 0x61
   의 bit 0 이 GATE, bit 5 가 OUT 이다. 채널 2 를 모드 0 으로 걸고 bit 5
   를 기다리는 지연 루프가 끝난다. 읽기-되돌림 명령(0x43, bit 7-6 = 11)
@@ -568,8 +574,9 @@ dune exec --root . bin/dosboot.exe -- --com KOEI.COM --mount ... --steps 0 \
 `--sb-model 16` 은 SB16(16비트 DMA 5)을 꽂는다. `--tandy-sound` 는 C0h·C1h 에
 Tandy·PCjr 의 3음 칩을 꽂는다. SB16 과 함께 주면 오류로 끝난다. `--lpt-dac covox`
 나 `--lpt-dac disney` 는 LPT1 에 Covox 나 Disney Sound Source 를 꽂는다.
+`--gus` 는 240h 에 Gravis UltraSound 를 꽂는다.
 
-`--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib)·OPL3, Tandy 3음, 병렬 포트 DAC 소리를
+`--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib)·OPL3, Tandy 3음, 병렬 포트 DAC, GUS 소리를
 WAV(49716Hz, 16비트 모노)로 쓴다(RFC 0006). `--stereo` 를 함께 주면 왼쪽·오른쪽
 두 채널로 쓴다(RFC 0008). 모노 표본은 두 채널의 평균이라, 양쪽이 같은 소리는
 스테레오의 한쪽과 같은 값이다. 표본 하나는 그 구간 CPU
@@ -655,7 +662,7 @@ dune build --root . --profile release
   `--sb-model pro2` 는 SB 2.0 대신 SB Pro 2(OPL3, 스테레오)를, `--sb-model 16` 은
   SB16(16비트 표본, DMA 5)을 꽂는다. `--tandy-sound` 는 Tandy·PCjr 의 3음 칩을
   더 꽂는다(SB16 과는 함께 쓸 수 없다). `--lpt-dac covox|disney` 는 LPT1 에 Covox 나
-  Disney Sound Source 를 더 꽂는다.
+  Disney Sound Source 를 더 꽂는다. `--gus` 는 Gravis UltraSound 를 더 꽂는다.
 - `--cpu 286|386` 은 CPU 모델을 고른다(`dosboot --cpu` 와 같다). 기본은 286
   이다. 386 이 필요한 게임은 `--cpu 386` 없이 시작하면 첫 386 명령에서
   `Cpu86_state.Unsupported` 예외로 죽는다. `--state` 로 이어 할 때는 상태
@@ -815,10 +822,10 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_sb` | Sound Blaster 2.0·Pro 2·16 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, 8·16비트 IRQ, DAC 값(8·16비트 표본, ADPCM 해독), 스테레오 좌우 순번. SB16 은 두 번째 DMA 제어기를 가진다 |
 | `Dos_sb_mixer` | SB Pro 2 의 CT1345 와 SB16 의 CT1745 믹서 — 레지스터 읽기·쓰기, 리셋 값, DAC 와 FM 에 곱할 볼륨 |
 | `Dos_lpt_dac` | 병렬 포트 DAC — Covox(쓴 바이트가 DAC 값)와 Disney Sound Source(제어 bit 3 이 내릴 때, 곧 17번 핀이 오를 때 16칸 FIFO 에 넣고 7kHz 로 뺀다, 상태 bit 6 은 가득 참). 빠짐 격자, 산술로 당기기와 하나씩 빼기, 장치 기록. `Dos_ports` 가 378h-37Ah 에 잇고 스냅숏 끝 기록 태그 2 에 담는다 |
-| `Dos_gus` | Gravis UltraSound 의 GF1(240h) — 포트 2X0·2X6·2X8·2X9·3X2-3X5·3X7, 전역 레지스터(41h-4Ch, 0Eh), DRAM 1MB 엿보기·쓰기, 마스터 리셋, 80µs·320µs 타이머, DMA 3 업로드(650kHz 나누기 1-4, 맨 위 비트 뒤집기, TC), IRQ 상태와 선의 문, 음성 32개의 프레임 격자(617400/n Hz)와 8Fh, 듣는 쪽 사본(DRAM 을 같이 쓴다)과 지금 상태의 레벨, 장치 기록. `Dos_ports` 가 240h-24Fh·340h-347h 와 IRQ 5 에 잇는다. 기계를 만들 때는 아직 꽂지 않는다 |
+| `Dos_gus` | Gravis UltraSound 의 GF1(240h) — 포트 2X0·2X6·2X8·2X9·3X2-3X5·3X7, 전역 레지스터(41h-4Ch, 0Eh), DRAM 1MB 엿보기·쓰기, 마스터 리셋, 80µs·320µs 타이머, DMA 3 업로드(650kHz 나누기 1-4, 맨 위 비트 뒤집기, TC), IRQ 상태와 선의 문, 음성 32개의 프레임 격자(617400/n Hz)와 8Fh, 듣는 쪽 사본(DRAM 을 같이 쓴다)과 지금 상태의 레벨, 장치 기록. `Dos_ports` 가 240h-24Fh·340h-347h 와 IRQ 5 에 잇고 스냅숏 끝 기록 태그 3 에 담는다 |
 | `Dos_gus_voice` | GF1 음성 하나 — 레지스터 00h-0Dh, 파형 위치와 볼륨 램프(반복·양방향·롤오버·멈춤), 끝 표시, 다음 한계까지 산술로 건너뛰기, 0.0235dB 볼륨표와 일정 전력 팬, 직선 보간, 8·16비트 표본 |
 | `Dos_sn76496` | Tandy·PCjr 의 3음 칩 SN76496 — 레지스터 쓰기, 톤·잡음 카운터와 LFSR, 감쇠, 틱 격자, 산술로 당기기와 한 틱씩 걷기. `Dos_ports` 가 C0h·C1h 에 잇고 스냅숏 끝 기록 태그 1 에 담는다 |
-| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. Tandy 3음(`Dos_sn76496`)과 병렬 포트 DAC(`Dos_lpt_dac`)는 `Dos_ports` 가 원천으로 더하고 C0h·C1h, 378h·37Ah 쓰기 앞에서 그때까지를 표본으로 만든다 |
+| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. Tandy 3음(`Dos_sn76496`), 병렬 포트 DAC(`Dos_lpt_dac`), GUS(`Dos_gus`)는 `Dos_ports` 가 원천으로 더하고 C0h·C1h, 378h·37Ah 쓰기, GUS 의 소리 레지스터 쓰기와 DRAM 쓰기 앞에서 그때까지를 표본으로 만든다 |
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
 | `Dos_opl_tables` | OPL2 의 고정 수 — 로그 사인·지수 표, 배수, 키 스케일 레벨, 엔벨로프 속도 |

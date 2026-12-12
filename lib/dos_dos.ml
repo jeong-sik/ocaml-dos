@@ -438,10 +438,23 @@ let environment_bytes ~list ~name =
    프로그램이 AUTOEXEC.BAT 에 SET BLASTER= 를 넣는다. 게임과 사운드
    드라이버는 이 변수로 카드의 포트·IRQ·DMA 를 안다(RFC 0008). MPU-401 을
    함께 꽂았으면 그 포트를 P 로 붙인다. 카드가 없는 기계의 환경은 COMSPEC
-   하나 그대로다. *)
+   하나 그대로다.
+
+   GUS 를 꽂은 기계는 ULTRASND 와 ULTRADIR 를 더한다. 실기는 GUS 설치
+   프로그램이 AUTOEXEC.BAT 에 넣는다. ULTRASND 는 기본 포트, 재생·녹음
+   DMA, GF1·MIDI IRQ 다(DOSBox-staging Gus::SetupEnvironment 의 순서. SDK
+   2.10 은 변수 이름만 적는다). 이 카드는 2XB 래치와 상관없이 DMA 3 과
+   IRQ 5 에 있다(Dos_ports, Dos_pic.Gus). MIDI 는 GF1 과 IRQ 를 같이 쓴다.
+   ULTRADIR 은 드라이버와 음색 파일의 폴더다. 그 폴더는 만들지 않는다. *)
 let comspec_file = "COMMAND.COM"
 let boot_drive_letter = Char.chr (Char.code 'A' + default_drive)
 let mpu401_field = Printf.sprintf " P%X" Dos_mpu401.data_port
+let gus_dma = 3
+let gus_irq = 5
+let ultradir_folder = "ULTRASND"
+let ultrasnd =
+  Printf.sprintf "ULTRASND=%X,%d,%d,%d,%d\x00ULTRADIR=%c:\\%s\x00" Dos_gus.base_port gus_dma gus_dma
+    gus_irq gus_irq boot_drive_letter ultradir_folder
 let root_env_list t =
   let comspec = Printf.sprintf "COMSPEC=%c:\\%s\x00" boot_drive_letter comspec_file in
   let blaster =
@@ -451,7 +464,8 @@ let root_env_list t =
       Printf.sprintf "BLASTER=%s%s\x00" (Dos_sb.blaster (Dos_sb.model sb))
         (if Dos_ports.has_mpu401 t.ports then mpu401_field else "")
   in
-  comspec ^ blaster ^ "\x00"
+  let gus = match Dos_ports.gus t.ports with None -> "" | Some _ -> ultrasnd in
+  comspec ^ blaster ^ gus ^ "\x00"
 
 (* 루트 환경을 0x500 에 쓴다. [name] 은 C: 루트 디렉터리의 파일 이름이다
    — 이 기계의 루트 프로그램은 거기 있다. 꼬리에는 드라이브와 역슬래시를
