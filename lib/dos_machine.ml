@@ -74,13 +74,17 @@ let board_of_model = function
   | Cpu86.I80386 -> Dos_a20.Sixteen_megabytes
   | Cpu86.I8086 | Cpu86.I80186 | Cpu86.I80286 -> Dos_a20.One_megabyte
 
+let check_sound_cards ~tandy_sound ~sound_blaster =
+  match sound_blaster with
+  | Some Dos_sb.Sb16 when tandy_sound ->
+    Error "the Tandy chip and the SB16's second DMA controller both use port C0h"
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) | None -> Ok ()
+
 let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = false)
     ?(tandy_sound = false) ?sound_blaster () =
-  (match sound_blaster with
-   | Some Dos_sb.Sb16 when tandy_sound ->
-     invalid_arg
-       "Dos_machine.create: the Tandy chip and the SB16's second DMA controller both use port C0h"
-   | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) | None -> ());
+  (match check_sound_cards ~tandy_sound ~sound_blaster with
+   | Ok () -> ()
+   | Error e -> invalid_arg ("Dos_machine.create: " ^ e));
   let board = board_of_model model in
   let a20 = Dos_a20.create board in
   let mem = Bytes.make (Dos_a20.memory_bytes board) '\000' in

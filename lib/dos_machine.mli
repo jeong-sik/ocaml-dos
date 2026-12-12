@@ -16,6 +16,11 @@
 
 type t = Dos_state.t
 
+val check_sound_cards :
+  tandy_sound:bool -> sound_blaster:Dos_sb.model option -> (unit, string) result
+(** Whether {!create} takes these cards together: not the Tandy chip with
+    an SB16. *)
+
 val create :
   ?model:Cpu86.model -> ?speed:Dos_ports.speed -> ?mpu401:bool -> ?tandy_sound:bool ->
   ?sound_blaster:Dos_sb.model -> unit -> t
@@ -40,7 +45,7 @@ val create :
     꽂는다({!Dos_sn76496}, RFC 0008). 기계 정체성(F000:FFFE)은 그대로라
     정체성으로 Tandy 를 찾는 게임은 쓰지 않는다. 설치 프로그램에서 Tandy 소리를
     고르는 게임만 쓴다. SB16 과 함께 주면 [Invalid_argument] 다 — SB16 의
-    두 번째 DMA 제어기도 C0h 를 쓴다. *)
+    두 번째 DMA 제어기도 C0h 를 쓴다({!check_sound_cards}). *)
 
 (** {1 적재} *)
 

@@ -274,16 +274,13 @@ let () =
   in
   let originals = ref [] in
   let fresh () =
-    let m =
-      match
-        Dos_machine.create ?model:!cpu ~speed ~tandy_sound:!tandy_sound
-          ?sound_blaster:(if !sound_blaster then Some !sb_model else None) ()
-      with
-      | m -> m
-      | exception Invalid_argument e ->
-        prerr_endline e;
-        exit 2
-    in
+    let sound_blaster = if !sound_blaster then Some !sb_model else None in
+    (match Dos_machine.check_sound_cards ~tandy_sound:!tandy_sound ~sound_blaster with
+     | Ok () -> ()
+     | Error e ->
+       prerr_endline ("--tandy-sound: " ^ e);
+       exit 2);
+    let m = Dos_machine.create ?model:!cpu ~speed ~tandy_sound:!tandy_sound ?sound_blaster () in
     List.iter (mount_dir m) (List.rev !dirs);
     List.iter
       (fun spec ->

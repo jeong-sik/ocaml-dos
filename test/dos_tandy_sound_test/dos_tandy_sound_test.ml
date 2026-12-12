@@ -31,6 +31,8 @@ let speed = cpu_hz / Dos_ports.pit_hz
 let rate = Dos_audio.opl2_rate
 let first_port = 0xC0
 let second_port = 0xC1
+let mixer_index = 0x224
+let mixer_data = 0x225
 
 let ports m = m.Dos_state.ports
 
@@ -130,6 +132,52 @@ let test_tone () =
       check (Printf.sprintf "%s: %d crossings, want %d +-1" at !crossings flips) (abs (!crossings - flips) <= 1))
     [ 0; 2; 9 ]
 
+(* The chip does not go through a Sound Blaster mixer: SB Pro 2 volumes
+   at their lowest leave the tone as it was. *)
+let test_no_mixer () =
+  let tone_with mixer =
+    let m = Dos_machine.create ~tandy_sound:true ~sound_blaster:Dos_sb.Sb_pro2 () in
+    let p = ports m in
+    List.iter (fun (i, v) -> Dos_ports.port_out p mixer_index i; Dos_ports.port_out p mixer_data v) mixer;
+    Dos_ports.start_audio p ~rate ~cycle:0;
+    List.iter (Dos_ports.port_out p first_port) (tone 2 0x0C0 @ volume 2 1);
+    take p ~cycle:(cpu_hz / 20)
+  in
+  let plain = tone_with [] in
+  check "the tone sounds" (Array.fold_left max 0 plain = level_of 1);
+  check "master, voice and FM volumes at 0 leave it" (tone_with [ (0x22, 0x00); (0x04, 0x00); (0x26, 0x00) ] = plain)
+
+(* Through the machine's own steps: a program sets voice 0 to period 100h
+   with OUT C0h and C1h, then waits. *)
+let test_program () =
+  let mov_al v = "\xb0" ^ String.make 1 (Char.chr v) in
+  let out_al port = "\xe6" ^ String.make 1 (Char.chr port) in
+  let code =
+    String.concat ""
+      (List.map2 (fun v port -> mov_al v ^ out_al port) (tone 0 0x100 @ volume 0 0)
+         [ first_port; first_port; second_port ])
+    ^ "\xb9\x00\x40\xe2\xfe" (* mov cx,4000h; loop $ *)
+    ^ "\xcd\x20"
+  in
+  let m = Dos_machine.create ~tandy_sound:true () in
+  Dos_machine.load_com m code;
+  Dos_machine.start_audio m ~rate;
+  let n = ref 0 in
+  while (not (Dos_machine.exited m)) && !n < 1_000_000 do
+    ignore (Dos_machine.step m);
+    incr n
+  done;
+  check "the program ends" (Dos_machine.exited m);
+  let s = match Dos_machine.take_audio m with Some b -> samples b | None -> [||] in
+  check_int "the tone's top" (Array.fold_left max 0 s) P.channel_full;
+  let flips = ref 0 in
+  for i = 1 to Array.length s - 1 do
+    if (s.(i - 1) < P.channel_full / 2) <> (s.(i) < P.channel_full / 2) then incr flips
+  done;
+  let want = P.ticks_by ~speed (Cpu86.cycles (Dos_machine.cpu_of m)) / 0x100 in
+  check (Printf.sprintf "it flips while the program waits: %d, want %d +-1" !flips want)
+    (want > 10 && abs (!flips - want) <= 1)
+
 (* A script of writes to both ports, at cycles drawn from [seed]: periods,
    volumes and every noise control, with data bytes on their own. *)
 let script ~seed ~until =
@@ -151,7 +199,14 @@ let script ~seed ~until =
   in
   go 0 []
 
-let run p writes = List.iter (fun (cycle, port, v) -> Dos_ports.set_now p cycle; Dos_ports.port_out p port v) writes
+(* The machine at [cycle]: the CPU's count and the port side's time
+   together, as a step leaves them. *)
+let advance m cycle =
+  let cpu = Dos_machine.cpu_of m in
+  Cpu86.load_state cpu { (Cpu86.save_state cpu) with Cpu86.saved_cycles = cycle };
+  Dos_ports.set_now (ports m) cycle
+
+let run m writes = List.iter (fun (cycle, port, v) -> advance m cycle; Dos_ports.port_out (ports m) port v) writes
 
 let rec gcd a b = if b = 0 then a else gcd b (a mod b)
 
@@ -174,7 +229,7 @@ let test_late_start () =
   let taken = Buffer.create 65536 in
   List.iter
     (fun w ->
-      run ep [ w ];
+      run early [ w ];
       let cycle, _, _ = w in
       Array.iter (fun v -> Buffer.add_int16_le taken v) (take ep ~cycle))
     writes;
@@ -183,21 +238,21 @@ let test_late_start () =
   (* from [late], taken once *)
   let later = machine () in
   let lp = ports later in
-  run lp before;
+  run later before;
   let at_late = save_exn later in
   Dos_ports.start_audio lp ~rate ~cycle:late;
   (* up to the first write after the start, nothing but sound changes *)
   let first_after = match after with (c, _, _) :: _ -> c | [] -> until in
   let heard = take lp ~cycle:first_after in
   let listened = save_exn later in
-  run lp after;
+  run later after;
   let from_late = Array.append heard (take lp ~cycle:until) in
   (* never *)
   let off = machine () in
-  run (ports off) before;
+  run off before;
   check "sound off: the same snapshot at the late start" (save_exn off = at_late);
   check "listening until the next write leaves the chip" (save_exn off = listened);
-  run (ports off) after;
+  run off after;
   check "the voices sound" (Array.length (Array.of_list (List.sort_uniq compare (Array.to_list from_start))) > 20);
   check_int "samples from the late start" (Array.length from_late) (Array.length from_start - k);
   check "turned on late: the samples a start at 0 gives from there"
@@ -239,9 +294,9 @@ let corrupt s = match Dos_snapshot.restore s with Error (Dos_snapshot.Corrupt _)
 let test_snapshot () =
   let writes = script ~seed:76 ~until:2_000_000 in
   let m = Dos_machine.create ~tandy_sound:true () in
-  run (ports m) writes;
+  run m writes;
   let plain = Dos_machine.create () in
-  run (ports plain) writes;
+  run plain writes;
   let s = save_exn m and none = save_exn plain in
   let record = chip_bytes (chip_of m) in
   check "the chip follows the card-less payload as record 1" (payload s = payload none ^ "\001" ^ record);
@@ -253,7 +308,7 @@ let test_snapshot () =
   let more = List.map (fun (c, p, v) -> (c + 2_000_000, p, v)) (script ~seed:77 ~until:600_000) in
   let sound m =
     Dos_ports.start_audio (ports m) ~rate ~cycle:2_000_000;
-    run (ports m) more;
+    run m more;
     take (ports m) ~cycle:2_700_000
   in
   check "restored: the same samples after" (sound r = sound m);
@@ -262,19 +317,40 @@ let test_snapshot () =
   check "record 1 twice is refused" (corrupt (with_payload s (payload s ^ "\001" ^ record)));
   check "a cut record is refused"
     (corrupt (with_payload s (String.sub (payload s) 0 (String.length (payload s) - 1))));
+  (* machines at cycle 0, with a chip written at tick 0 *)
+  let at_zero = P.create () in
+  P.write at_zero ~tick:0 0x90;
+  let record0 = chip_bytes at_zero in
   let with_card model = save_exn (Dos_machine.create ~sound_blaster:model ()) in
   let sb16 = with_card Dos_sb.Sb16 and pro = with_card Dos_sb.Sb_pro2 in
-  check "beside an SB16: refused" (corrupt (with_payload sb16 (payload sb16 ^ "\001" ^ record)));
-  let pro_chip = restore_exn (with_payload pro (payload pro ^ "\001" ^ record)) in
-  check "beside an SB Pro 2: restored" (chip_bytes (chip_of pro_chip) = record);
+  check "beside an SB16: refused" (corrupt (with_payload sb16 (payload sb16 ^ "\001" ^ record0)));
+  let pro_chip = restore_exn (with_payload pro (payload pro ^ "\001" ^ record0)) in
+  check "beside an SB Pro 2: restored" (chip_bytes (chip_of pro_chip) = record0);
   let both = Dos_machine.create ~sound_blaster:Dos_sb.Sb16 () in
   Dos_ports.plug_tandy_sound (ports both) (Some (P.create ()));
   check "an SB16 machine with the chip plugged is not saved"
-    (match Dos_snapshot.save both with Error _ -> true | Ok _ -> false)
+    (match Dos_snapshot.save both with Error _ -> true | Ok _ -> false);
+  (* a chip that has counted past the machine's time cannot count on *)
+  let ahead = P.create () in
+  P.pull ahead ~tick:1_000_000_000_000;
+  check "a chip ahead of the machine is refused"
+    (corrupt (with_payload none (payload none ^ "\001" ^ chip_bytes ahead)));
+  let early = Dos_machine.create () in
+  Dos_ports.plug_tandy_sound (ports early) (Some ahead);
+  check "a machine with a chip ahead of it is not saved"
+    (match Dos_snapshot.save early with Error _ -> true | Ok _ -> false);
+  let on = Dos_machine.create () in
+  Dos_ports.start_audio (ports on) ~rate ~cycle:0;
+  check "no plugging once sound is on"
+    (match Dos_ports.plug_tandy_sound (ports on) (Some (P.create ())) with
+     | () -> false
+     | exception Invalid_argument _ -> true)
 
 let () =
   test_ports ();
   test_tone ();
+  test_no_mixer ();
+  test_program ();
   test_late_start ();
   test_day_late ();
   test_snapshot ();

@@ -117,7 +117,13 @@ val tandy_sound : t -> Dos_sn76496.t option
 val plug_tandy_sound : t -> Dos_sn76496.t option -> unit
 (** 칩을 꽂거나 뺀다. 꽂으면 C0h·C1h 쓰기를 칩({!Dos_sn76496})에 넘긴다.
     읽기는 받지 않는다. SB16 과 함께 꽂는 것은 부르는 쪽이 막는다(둘 다
-    C0h 를 쓴다). 기계를 만들 때와 스냅숏을 되살릴 때 부른다. *)
+    C0h 를 쓴다). 기계를 만들 때와 스냅숏을 되살릴 때 부른다. 소리를 켠
+    뒤에 부르면 [Invalid_argument] 다(듣는 쪽 사본이 옛 칩에 남는다). *)
+
+val tandy_sound_in_time : t -> cycle:int -> bool
+(** 칩이 포트 쪽 시각과 [cycle](CPU 사이클) 가운데 이른 쪽의 칩 틱을 넘어
+    세지 않았는지. 칩이 없으면 [true]. 넘어 센 칩은 다음 쓰기나 소리를 켤 때
+    [Invalid_argument] 를 낸다. 스냅숏이 저장과 되살리기 때 묻는다. *)
 
 val opl : t -> Dos_opl.t
 (** FM 칩의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도

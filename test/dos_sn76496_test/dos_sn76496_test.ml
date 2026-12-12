@@ -61,7 +61,16 @@ let test_power_on () =
   P.pull chip ~tick:1_000_000;
   check_int "pulled a million ticks: still silent" (P.level chip) 0;
   check "a tick already counted is refused"
-    (match P.pull chip ~tick:999_999 with () -> false | exception Invalid_argument _ -> true)
+    (match P.pull chip ~tick:999_999 with () -> false | exception Invalid_argument _ -> true);
+  check "every attenuation at 15: silent" (P.silent chip);
+  send chip [ attenuation_byte 2 15 ];
+  check "15 written again: silent" (P.silent chip);
+  List.iter
+    (fun voice ->
+      let c = P.create () in
+      send c [ attenuation_byte voice 14 ];
+      check (Printf.sprintf "voice %d at 14: not silent" voice) (not (P.silent c)))
+    [ 0; 1; 2; 3 ]
 
 let test_levels () =
   check_int "full is 7FFFh over four voices" P.channel_full 8191;

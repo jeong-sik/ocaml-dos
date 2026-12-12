@@ -81,6 +81,10 @@ val channel_full : int
 val level : t -> int
 (** The sum of the levels of the voices whose output is 1. *)
 
+val silent : t -> bool
+(** Every attenuation at 15: {!level} is 0 whatever the counters do,
+    until a write. *)
+
 (** {1 Snapshot} *)
 
 val write_state : Dos_snap_codec.writer -> t -> unit

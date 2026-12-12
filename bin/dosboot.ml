@@ -270,15 +270,14 @@ let () =
         prerr_endline ("bad --cpu-mhz: " ^ e);
         exit 2)
   in
+  let sound_blaster = if !sound_blaster then Some !sb_model else None in
+  (match Dos_machine.check_sound_cards ~tandy_sound:!tandy_sound ~sound_blaster with
+   | Ok () -> ()
+   | Error e ->
+     prerr_endline ("--tandy-sound: " ^ e);
+     exit 2);
   let m =
-    match
-      Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401 ~tandy_sound:!tandy_sound
-        ?sound_blaster:(if !sound_blaster then Some !sb_model else None) ()
-    with
-    | m -> m
-    | exception Invalid_argument e ->
-      prerr_endline e;
-      exit 2
+    Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401 ~tandy_sound:!tandy_sound ?sound_blaster ()
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;

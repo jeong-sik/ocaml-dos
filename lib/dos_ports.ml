@@ -442,7 +442,17 @@ let dma t = t.dma
 let sound_blaster t = t.sb
 let has_mpu401 t = Option.is_some t.mpu
 let tandy_sound t = t.tandy
-let plug_tandy_sound t chip = t.tandy <- chip
+
+let plug_tandy_sound t chip =
+  if Option.is_some t.audio then invalid_arg "Dos_ports.plug_tandy_sound: sound is on";
+  t.tandy <- chip
+
+(* A write counts the chip up to the port side's time, and sound starts
+   at the CPU's: a chip that has counted past either cannot go on. *)
+let tandy_sound_in_time t ~cycle =
+  match t.tandy with
+  | None -> true
+  | Some chip -> Dos_sn76496.tick chip <= Dos_sn76496.ticks_by ~speed:t.speed (min cycle t.now)
 let opl t = t.opl
 
 (* Sound Blaster 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
@@ -534,10 +544,12 @@ let render_audio t ~until =
     in
     let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
     (* the Tandy chip's copy walks its ticks up to [c]; its level holds
-       until the next *)
+       until the next. A silent copy stays silent until a write, which
+       copies the chip again, so it is not walked. *)
     let psg c =
       match a.psg with
       | None -> (0, max_int)
+      | Some g when Dos_sn76496.silent g -> (0, max_int)
       | Some g ->
         let next () = Dos_sn76496.tick_cycle ~speed:t.speed (Dos_sn76496.tick g + 1) in
         while next () <= c do

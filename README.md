@@ -786,7 +786,7 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
   프로그램은 이 둘이 늘 일치한다.
 - 8087 코프로세서가 없다.
 - 소리는 PC 스피커, Sound Blaster 8비트 PCM(직접 DAC 10h, DMA)과 ADPCM
-  2·2.6·4비트(RFC 0008), SB Pro 2 의 스테레오 PCM, OPL2·OPL3 만 낸다(`dosboot
+  2·2.6·4비트(RFC 0008), SB Pro 2 의 스테레오 PCM, OPL2·OPL3, Tandy 3음만 낸다(`dosboot
   --audio-out`, `dosplay --audio-cmd`). OPL 의 CSM 모드는 없다. DAC 값과 OPL
   합성기 상태는 스냅숏에 들지 않는다. 되살린 DSP 는 80h(쉼)에서 시작한다.
   SB 2.0 은 ADPCM 해독 상태도 담지 않아서, 되살린 ADPCM 흐름은 다음 참조
@@ -808,7 +808,7 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_sb` | Sound Blaster 2.0·Pro 2·16 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, 8·16비트 IRQ, DAC 값(8·16비트 표본, ADPCM 해독), 스테레오 좌우 순번. SB16 은 두 번째 DMA 제어기를 가진다 |
 | `Dos_sb_mixer` | SB Pro 2 의 CT1345 와 SB16 의 CT1745 믹서 — 레지스터 읽기·쓰기, 리셋 값, DAC 와 FM 에 곱할 볼륨 |
 | `Dos_sn76496` | Tandy·PCjr 의 3음 칩 SN76496 — 레지스터 쓰기, 톤·잡음 카운터와 LFSR, 감쇠, 틱 격자, 산술로 당기기와 한 틱씩 걷기. `Dos_ports` 가 C0h·C1h 에 잇고 스냅숏 끝 기록 태그 1 에 담는다 |
-| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다 |
+| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. Tandy 3음(`Dos_sn76496`)은 `Dos_ports` 가 원천으로 더하고 C0h·C1h 쓰기 앞에서 그때까지를 표본으로 만든다 |
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
 | `Dos_opl_tables` | OPL2 의 고정 수 — 로그 사인·지수 표, 배수, 키 스케일 레벨, 엔벨로프 속도 |

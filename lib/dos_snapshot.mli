@@ -16,8 +16,12 @@
     hex characters), the MD5 of the payload (16 bytes), then the payload.
 
     Only the format version decides whether a snapshot is read. It is bumped
-    by hand when what {!save} writes changes shape or meaning; any other
-    version is refused, and nothing reads an old one. The core digest is
+    by hand when the bytes of a machine that exists change shape or
+    meaning; a device that did not exist joins as a new model value or as
+    a device record after the mouse (RFC 0008): a tag byte, then its state,
+    in rising tag order, none for a device the machine lacks. Tag 1 is the
+    Tandy sound chip. Any other version is refused, and nothing reads an
+    old one. The core digest is
     there to be shown — a core that changed a comment still reads the
     snapshot — and is never compared.
 
@@ -35,7 +39,9 @@ type error =
   | Wrong_format of { saved : int; supported : int }
   | Corrupt of string
       (** The checksum, a value's range, or the consistency between values
-          (EMS pages and mappings) does not hold. *)
+          (EMS pages and mappings; a device record unknown, repeated or out
+          of order; the Tandy chip beside an SB16 or counted past the
+          machine's time) does not hold. *)
 
 val error_to_string : error -> string
 

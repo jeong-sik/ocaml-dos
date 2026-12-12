@@ -248,6 +248,8 @@ let check_consistency t =
       Error "pending console bytes exceed the cooked line buffer"
     else if sb16_with_tandy t then
       Error "the Tandy chip and an SB16 both hold port C0h"
+    else if not (Dos_ports.tandy_sound_in_time t.ports ~cycle:(Cpu86.cycles t.cpu)) then
+      Error "the Tandy chip has counted past the machine's time"
     else Ok ()
 
 (* ---------- device records ---------- *)
