@@ -807,6 +807,7 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_dma` | 8237 DMA 컨트롤러 — 장치가 메모리의 어느 바이트를 언제 가져가는가. 두 번째 컨트롤러(채널 4-7, 포트 C0h-DEh)는 워드를 옮긴다(RFC 0008) |
 | `Dos_sb` | Sound Blaster 2.0·Pro 2·16 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, 8·16비트 IRQ, DAC 값(8·16비트 표본, ADPCM 해독), 스테레오 좌우 순번. SB16 은 두 번째 DMA 제어기를 가진다 |
 | `Dos_sb_mixer` | SB Pro 2 의 CT1345 와 SB16 의 CT1745 믹서 — 레지스터 읽기·쓰기, 리셋 값, DAC 와 FM 에 곱할 볼륨 |
+| `Dos_lpt_dac` | 병렬 포트 DAC — Covox(쓴 바이트가 DAC 값)와 Disney Sound Source(제어 bit 3 이 내릴 때, 곧 17번 핀이 오를 때 16칸 FIFO 에 넣고 7kHz 로 뺀다, 상태 bit 6 은 가득 참). 빠짐 격자, 산술로 당기기와 하나씩 빼기, 장치 기록. 아직 포트에 잇지 않는다 |
 | `Dos_sn76496` | Tandy·PCjr 의 3음 칩 SN76496 — 레지스터 쓰기, 톤·잡음 카운터와 LFSR, 감쇠, 틱 격자, 산술로 당기기와 한 틱씩 걷기. `Dos_ports` 가 C0h·C1h 에 잇고 스냅숏 끝 기록 태그 1 에 담는다 |
 | `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. Tandy 3음(`Dos_sn76496`)은 `Dos_ports` 가 원천으로 더하고 C0h·C1h 쓰기 앞에서 그때까지를 표본으로 만든다 |
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |

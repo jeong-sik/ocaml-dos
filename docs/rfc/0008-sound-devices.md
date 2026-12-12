@@ -56,7 +56,7 @@ General MIDI 와 MT-32 는 음원 데이터가 필요하다. 그 출처는 아�
 | OPL3 표본률 | 같은 곳, YMF262 클록 14.31818MHz / 288 | 49715.9Hz. OPL2 와 같은 격자다 |
 | SN76496 | MAME `src/devices/sound/sn76496.cpp`(BSD-3) | PCjr 와 첫 Tandy 1000 은 SN76496, 1000TX 는 NCR8496(잡음 LFSR 만 다르다). TI 칩은 주기 0 을 400h 로 친다 |
 | Tandy 판별 | DOSBox-staging `src/ints/bios.cpp`, `tandy_sound.cpp`(GPL, 동작만 읽음) | Tandy 기계는 F000:FFFE 에 FFh, PCjr 는 FDh, 그 밖은 FCh. 설정 도움말: "Most games also need the machine set to 'tandy' or 'pcjr' to work." 두 번째 DMA 컨트롤러는 C0h 를 쓰므로 Tandy 소리와 함께 둘 수 없다. 칩의 쓰기 포트는 C0h·C1h |
-| Disney Sound Source | DOSBox-staging `disney.cpp`(GPL, 동작만 읽음), *DSS Programmer's Guide*(archive.org `dss-programmers-guide`) | 데이터 포트의 바이트는 제어 포트 bit 3(SELECT IN)이 오를 때 16칸 FIFO 에 들어간다. FIFO 는 7kHz 로 빠진다. 상태 포트 bit 6 은 FIFO 가 찼을 때 1. FIFO 는 조용한 표본 하나를 담고 시작하고, 마지막 표본은 빠지지 않는다 |
+| Disney Sound Source | DOSBox-staging `disney.cpp`(GPL, 동작만 읽음), *DSS Programmer's Guide*(archive.org `dss-programmers-guide`) | Guide(2026-12-12 읽음): "16 level FIFO", "7 kHz +/- 5%", "The rising edge of the pulse on Pin 17 ... is used to clock data into the FIFO", "Pin 10 will be high when the FIFO ... is full", "Pin 17 is normally set low by the BIOS at power-on and reset", 켜기 04H·끄기 0CH. 17번 핀은 제어 bit 3 의 반전이라 핀이 오르는 때는 bit 3 이 1 에서 0 으로 내릴 때다. DOSBox-staging 은 bit 3 이 0 에서 1 로 오를 때 넣는다. FIFO 는 조용한 표본 하나를 담고 시작하고, 마지막 표본은 빠지지 않는다(staging) |
 | GUS | MAME `src/devices/bus/isa/gus.cpp`(BSD-3), DOSBox-staging `gus.cpp`(GPL, 동작만 읽음), Gravis *UltraSound SDK* | 포트 2x0h-2xFh·3x2h-3x7h, 전역 레지스터 41h-4Ch, 음성 레지스터 00h-0Dh(읽기 80h-8Dh), 출력률 = 617400 / 켠 음성 수 |
 | masc 의 소비 | masc `lib/dos_lane/dos_lane.ml`(읽기만, 2026-12-12) | `Dos_machine.create ()` 로 카드 없이 만든다. `check_snapshot_header` 가 `format <> Dos_snapshot.format_version` 이면 거절한다. 소리는 모노 `take_audio` 다 |
 
@@ -81,7 +81,7 @@ General MIDI 와 MT-32 는 음원 데이터가 필요하다. 그 출처는 아�
   - FM 칩은 SB 모델이 정한다. 2·3 이면 OPL3 다. OPL 주소 래치는 지금 한 바이트로 저장된다. OPL3 는 첫 뱅크 레지스터 뒤에 둘째 뱅크(100h-1F5h)와 주소 래치의 뱅크 비트가 온다. 38Ah 와 38Bh 사이에서 저장한 세이브가 둘째 뱅크를 잃지 않는다.
 - 자리가 없는 새 장치는 지금 페이로드의 끝(마우스 커서 뒤)에 장치 기록으로 붙는다.
   - 기록은 태그 바이트 하나와 그 장치의 상태다. 태그는 1 Tandy 소리, 2 병렬 포트 DAC, 3 GUS 다.
-  - 쓰기·읽기 때만 기계 시간까지 당기는 장치(SN76496, DSS, GUS)는 상태를 당긴 시각도 담는다. SN76496 는 칩 틱, DSS·GUS 는 사이클이다.
+  - 쓰기·읽기 때만 기계 시간까지 당기는 장치(SN76496, DSS, GUS)는 상태를 당긴 시각도 담는다. SN76496 는 칩 틱, DSS 는 7kHz 빠짐 횟수, GUS 는 사이클이다.
   - 태그 순서대로 쓰고, 장치가 없으면 쓰지 않는다. 읽는 쪽은 입력이 끝날 때까지 읽는다.
   - 모르는 태그, 같은 태그 두 번, 순서가 뒤바뀐 태그는 `Corrupt` 다. 모델 3 과 태그 1 이 함께 있어도 `Corrupt` 다(「Tandy」 참고). 옛 코어는 「trailing data in snapshot」으로 거절한다.
 - 세이브는 저장한 기계를 되살린다. 카드 없는 기계로 저장한 세이브는 masc 의 기본 카드가 바뀐 뒤에도 카드 없는 기계로 돈다.
@@ -97,8 +97,8 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
 | SB Pro 2·SB16 | 믹서 색인·레지스터, 스테레오 스위치, 16비트 전송, DMA2 | 좌우 순번, 「리셋 뒤 아직 전송 없음」 | DAC 값 |
 | OPL3 | 두 뱅크 레지스터, 주소 래치의 뱅크 비트 | 없음 | 위상, 엔벨로프, LFO(RFC 0006 결정 4) |
 | SN76496 | 레지스터, 래치, 톤 카운터 셋, 잡음 카운터, 출력 비트, 잡음 LFSR, 당긴 칩 틱 | 없음 | 없음 |
-| DSS | 데이터·제어 래치, FIFO 내용(처음에 80h 하나), 당긴 사이클 | 없음 | 없음 |
-| Covox | 데이터 래치 | 없음 | 없음 |
+| DSS | 데이터·제어 래치, FIFO 내용(처음에 80h 하나), 당긴 빠짐 횟수 | 없음 | 없음 |
+| Covox | 데이터·제어 래치 | 없음 | 없음 |
 | GUS | 모든 레지스터, 표본 RAM, 음성의 위치·볼륨·IRQ, 당긴 사이클 | 없음 | 없음 |
 
 - SB 의 DAC, ADPCM 해독, 좌우 순번은 소리를 켜지 않아도 DSP 안에서 돈다. 그래서 나중에 켜도 같은 표본이 나온다.
@@ -218,9 +218,18 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
 
 ### 병렬 포트 DAC
 
-- `?lpt_dac:Dos_lpt_dac.kind`(`Covox | Disney`)로 LPT1(378h-37Ah)에 하나를 꽂는다. 꽂으면 BDA 의 LPT1 주소(0040:0008)가 378h, 장비 워드의 프린터 수가 1 이 된다. 꽂지 않으면 지금과 같다.
+- `?lpt_dac:Dos_lpt_dac.kind`(`Covox | Disney`)로 LPT1(378h-37Ah)에 하나를 꽂는다. 꽂으면 BDA 의 LPT1 주소(0040:0008)가 378h 가 된다. 장비 워드(0040:0010)는 지금도 프린터 1 개를 알린다. 그래서 바꾸지 않는다. 꽂지 않으면 지금과 같다.
 - Covox: 378h 에 쓴 바이트(부호 없는 8비트)가 바로 DAC 값이다. 378h 읽기는 마지막 쓴 값이다.
-- Disney Sound Source: 37Ah bit 3 이 0 에서 1 로 오를 때 378h 의 바이트가 FIFO(16칸)에 들어간다. 찼으면 버린다. FIFO 는 사이클 0 부터 놓인 7kHz 격자에서 한 칸씩 빠진다. 마지막 칸은 남아 DAC 값을 지킨다. 379h bit 6 은 FIFO 가 찼을 때 1 이다.
+- Disney Sound Source: 37Ah bit 3 이 1 에서 0 으로 내릴 때(17번 핀이 오를 때) 378h 의 바이트가 FIFO(16칸)에 들어간다. 찼으면 버린다. FIFO 는 사이클 0 부터 놓인 7kHz 격자에서 한 칸씩 빠진다. 마지막 칸은 남아 DAC 값을 지킨다. 379h bit 6 은 FIFO 가 찼을 때 1 이다.
+- 장치 규칙(`Dos_lpt_dac`, 5a):
+  - 데이터 래치는 80h, 제어 래치는 0Ch 로 켠다. BIOS 가 17번 핀을 낮게 둔다는 Guide 를 따른다. 그래서 게임이 켜기 값 04h 를 처음 쓰면 래치의 80h 가 FIFO 에 하나 들어간다. Disney 의 FIFO 는 80h 하나를 담고 켠다. 378h·37Ah 읽기는 마지막 쓴 값이다.
+  - 넣는 가장자리는 Guide 를 따른다. Guide 의 쓰기(0Ch 다음 04h)는 두 규칙 모두에서 한 번 넣는다. staging 규칙과 다른 점은 둘이다. 바이트가 0Ch 가 아니라 04h 에서 들어간다. 끄기(04h 다음 0Ch)는 아무것도 넣지 않는다.
+  - 상태 포트는 Disney 의 bit 6 말고 모두 0 이다(DOSBox-staging). 실기의 다른 비트는 확인 필요다.
+  - FIFO 16칸은 DAC 가 내는 맨 앞 칸을 포함한다(DOSBox-staging). 맨 앞 뒤로 15칸이 기다릴 수 있다. Guide 는 맨 앞이 16칸에 드는지 말하지 않는다. 확인 필요다. 빠짐마다 맨 앞이 나가고 다음 칸이 DAC 값이 된다. 기다리는 칸이 없으면 맨 앞이 남는다.
+  - 빠짐 k 는 `k / 7000` 초에 있다. 격자는 사이클 0 에서 시작한다. Guide 는 7kHz ±5% 라 적는다. 이 기계는 7000Hz 로 둔다.
+  - DOSBox-staging 은 믹서가 7kHz 프레임을 부를 때 맨 앞을 내고 그 뒤에 뺀다. 그래서 새 표본이 이 모델보다 프레임 하나(약 0.14ms) 늦게 들린다. 그 프레임은 기계 시각이 아니라 믹서 시각에 놓인다.
+  - DAC 값은 SB 의 8비트 표본처럼 `(v - 80h) << 8` 의 부호 있는 16비트다.
+  - FIFO 는 상태 읽기와 제어 쓰기 때만 산술로 당긴다. 듣는 쪽은 사본을 빠짐마다 걷는다. 둘은 같은 빠짐에서 같은 FIFO 다.
 
 ### Gravis UltraSound
 
@@ -241,7 +250,7 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
 
 ## 단계
 
-각 단계는 PR 하나다. 앞 단계 위에 쌓는다. 바뀌는 파일은 10개 안이다. 2c 만 부르는 곳을 한 줄씩 고치는 바꿈이라 15파일이다. 3b 는 20파일 가까이 돼서 셋으로, 4 는 14파일 가까이 돼서 둘로 나눴다.
+각 단계는 PR 하나다. 앞 단계 위에 쌓는다. 바뀌는 파일은 10개 안이다. 2c 만 부르는 곳을 한 줄씩 고치는 바꿈이라 15파일이다. 3b 는 20파일 가까이 돼서 셋으로, 4 와 5 는 14파일 가까이 돼서 둘로 나눴다.
 
 | 단계 | 가지 | 내용 | 확인 |
 |---|---|---|---|
@@ -257,7 +266,8 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
 | 3b2 | `feat/sb16-mixer` | CT1745 볼륨, CT1345 호환 레지스터 | 볼륨 걸음, 호환 레지스터 읽기, 모델 3 세이브 왕복 |
 | 4a | `feat/tandy-sound` | `Dos_sn76496` 칩. 포트에는 아직 잇지 않는다 | 톤 주기, 잡음 주기, 감쇠 걸음, 산술로 당긴 칩과 한 틱씩 걸은 칩이 같음, 칩 기록 왕복 |
 | 4b | `feat/tandy-sound-machine` | 포트 C0h·C1h, 소리 원천, `?tandy_sound`, 끝 기록 태그 1 | 소리를 늦게 켜도 같은 표본, 소리를 켜든 끄든 같은 스냅숏, 태그 1 세이브 왕복, SB16 과 함께면 거절 |
-| 5 | `feat/lpt-dac` | Covox, DSS, BDA, 끝 기록 태그 2 | DAC 값, FIFO 가 차고 빠지는 시각, 상태 bit 6, 태그 2 세이브 왕복 |
+| 5a | `feat/lpt-dac` | `Dos_lpt_dac`: Covox 와 DSS. 포트에는 아직 잇지 않는다 | DAC 값, 가장자리에서만 FIFO 에 들어감, FIFO 가 차고 빠지는 빠짐, 상태 bit 6, 산술로 당긴 FIFO 와 하나씩 뺀 FIFO 가 같음, 장치 기록 왕복 |
+| 5b | `feat/lpt-dac-machine` | 포트 378h-37Ah, 소리 원천, `?lpt_dac`, BDA, 끝 기록 태그 2 | 소리를 늦게 켜도 같은 표본, 소리를 켜든 끄든 같은 스냅숏, 태그 2 세이브 왕복, BDA 0040:0008 |
 | 6a | `feat/gus-gf1` | GF1 포트·레지스터·DRAM·DMA·타이머, 환경 변수, 끝 기록 태그 3 | 찾기 순서(리셋, DRAM 엿보기), DMA 업로드, 타이머 IRQ, 태그 3 세이브 왕복 |
 | 6b | `feat/gus` | 음성·볼륨 램프·IRQ·소리 | 주파수 제어별 표본 간격, 반복 갈래, 끝 IRQ 시각, 팬 |
 
