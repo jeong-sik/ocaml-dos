@@ -4,6 +4,7 @@ let fraction_bits = 18
 let interrupt_delay = 7
 let down_bit = 0x80
 let speed_mask = 0x7F
+let byte_max = 0xFF
 
 type t = {
   mutable value : int;
@@ -25,6 +26,8 @@ let reset r =
   r.raised <- false
 
 let start r ~target ~increment =
+  if target < 0 || target > byte_max then invalid_arg "Midi_mt32_ramp.start: target";
+  if increment < 0 || increment > byte_max then invalid_arg "Midi_mt32_ramp.start: increment";
   r.target <- target lsl fraction_bits;
   r.down <- increment land down_bit <> 0;
   r.step <-

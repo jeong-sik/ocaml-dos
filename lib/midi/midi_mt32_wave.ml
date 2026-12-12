@@ -5,6 +5,9 @@ module T = Midi_mt32_tables
 let sample_rate = 32000
 let full_bits = 13
 let full = 1 lsl full_bits
+(* The largest 13-bit size: the ring modulator keeps its sign. Munt's
+   exponent table interpolates up to 8189 (LA32WaveGenerator.cpp:40-46). *)
+let top = full - 1
 let pitch_max = 59392
 let square_pitch = 37133
 let cutoff_middle = 128
@@ -98,9 +101,11 @@ let active t = match t.source with Idle -> false | Synth _ | Pcm _ -> true
 let is_pcm t = match t.source with Pcm _ -> true | Idle | Synth _ -> false
 let stop t = t.source <- Idle
 
+(* Past [T.silence] every sample is 0; keeping the attenuation there
+   keeps the sums it enters in range. *)
 let set_attenuation t a =
   if a < 0 then invalid_arg "Midi_mt32_wave.set_attenuation: negative";
-  t.attenuation <- a
+  t.attenuation <- min a T.silence
 
 let set_pitch t p =
   let p = max 0 (min pitch_max p) in
@@ -170,6 +175,7 @@ let start_synth t ~sawtooth ~pulse_width ~resonance =
   t.attenuation <- 0
 
 let start_pcm t rom (w : Midi_mt32_rom.wave) ~interpolated =
+  if w.address + w.length > Midi_mt32_rom.pcm_words rom then invalid_arg "Midi_mt32_wave.start_pcm: wave of another ROM";
   t.source <-
     Pcm
       {
@@ -186,7 +192,9 @@ let start_pcm t rom (w : Midi_mt32_rom.wave) ~interpolated =
 (* a quarter sine over [0, quarter) *)
 let sine x = Midi_tables.sin_q30 (x asr phase_to_sine)
 let cosine x = Midi_tables.cos_q30 (x asr phase_to_sine)
-let scale_to_full v = v asr (30 - full_bits)
+(* The chip keeps a sign and a size, so a negative sample is rounded
+   towards zero as a positive one is. *)
+let scale_to_full v = if v < 0 then -((-v * top) asr 30) else (v * top) asr 30
 
 let synth_sample t s =
   let x = (s.phase * s.stretch) lsr stretch_bits in
@@ -241,8 +249,17 @@ let pcm_sample t w =
   in
   w.position <- w.position + w.rate;
   let finish = w.length lsl pcm_bits in
-  if w.position >= finish then if w.looped then w.position <- w.position - finish else t.source <- Idle;
-  v
+  if w.position < finish then v
+  else if w.looped then begin
+    w.position <- w.position - finish;
+    v
+  end
+  else begin
+    (* the chip stops the wave before its output is read: the step that
+       passes the end is already silent (Munt LA32WaveGenerator.cpp:225-232, 416-419) *)
+    t.source <- Idle;
+    0
+  end
 
 let ring_bits = 14
 let ring_sign = 1 lsl (ring_bits - 1)

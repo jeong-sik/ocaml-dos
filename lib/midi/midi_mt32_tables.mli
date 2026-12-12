@@ -14,6 +14,9 @@
 val octave : int
 (** 4096. *)
 
+val silence : int
+(** 30 octaves: the attenuation from which {!gain_q30} is 0. *)
+
 val gain_q30 : int -> int
 (** 2^(-a / 4096) in Q30 for an attenuation [a] of 0 or more: {!Midi_tables.q30}
     at 0, halved every {!octave}, 0 from 30 octaves down. Raises
@@ -21,9 +24,11 @@ val gain_q30 : int -> int
 
 val ramp_step : int -> int
 (** The step of an LA32 ramp of speed 0-127, in 1/2^18 of a level a
-    sample: 2^((speed + 24) / 8) rounded. Speed 127 crosses a level in
-    under a sample, speed 0 takes 2^15 samples. Munt gives the formula
-    in a comment of LA32Ramp.cpp:92. *)
+    sample: 2^((speed + 24) / 8) as the chip makes it, from 2^(k / 8)
+    kept with 12 fraction bits, plus 1/8, rounded down (Munt
+    LA32Ramp.cpp:86-97). So a step is up to 7/8 of a unit under the
+    formula: speed 1 is 8, not 8.7. Speed 127 crosses a level in under a sample,
+    speed 0 takes 2^15 samples. *)
 
 val time_log : int -> int
 (** 64 + 8 log2 x for x 1-255, rounded up; 64 for 0. The device keeps

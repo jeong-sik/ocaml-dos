@@ -4,6 +4,7 @@ let octave_bits = 12
 let octave = 1 lsl octave_bits
 let q30 = Midi_tables.q30
 let silent_octaves = 30
+let silence = silent_octaves * octave
 
 let margin = ref 0.5
 
@@ -45,9 +46,23 @@ let speeds = 128
 let speed_offset = 24
 let speed_per_octave = 8
 
+(* The chip keeps 2^(k/8), k 0-7, with [speed_fraction_bits] fraction
+   bits, shifts it by the whole octaves of the speed, adds 1/8 and drops
+   the fraction (Munt LA32Ramp.cpp:86-97, "very accurate" against
+   recordings). *)
+let speed_fraction_bits = 12
+let eighth_bits = 3
+
+let speed_fractions =
+  Array.init speed_per_octave (fun k ->
+      round_noting
+        (Float.pow 2. (Float.of_int k /. Float.of_int speed_per_octave) *. Float.of_int (1 lsl speed_fraction_bits)))
+
 let ramp_steps =
+  let shift = speed_fraction_bits - (speed_offset / speed_per_octave) in
   Array.init speeds (fun n ->
-      round_noting (Float.pow 2. (Float.of_int (n + speed_offset) /. Float.of_int speed_per_octave)))
+      let x = speed_fractions.(n mod speed_per_octave) lsl (n / speed_per_octave) in
+      (x + (1 lsl (shift - eighth_bits))) lsr shift)
 
 let ramp_step n = ramp_steps.(n)
 

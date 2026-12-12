@@ -18,10 +18,16 @@ let test_tables () =
   check "margin" (T.rounding_margin () > 1e-6);
   checki "gain 0" (T.gain_q30 0) Midi_tables.q30;
   checki "gain an octave" (T.gain_q30 T.octave) (Midi_tables.q30 / 2);
-  checki "gain 30 octaves" (T.gain_q30 (30 * T.octave)) 0;
+  checki "gain at silence" (T.gain_q30 T.silence) 0;
+  check "gain just above silence" (T.gain_q30 (T.silence - 1) > 0);
   check "gain negative" (try ignore (T.gain_q30 (-1)); false with Invalid_argument _ -> true);
   near "gain 170/4096 octave" (Float.of_int (T.gain_q30 170) /. Float.of_int Midi_tables.q30) (2. ** (-170. /. 4096.)) 1e-9;
-  checkl "ramp steps" (List.map T.ramp_step [ 0; 8; 16; 127 ]) [ 8; 16; 32; 480774 ];
+  (* 2^((n + 24) / 8) from 2^(k/8) in 12 fraction bits, plus 1/8,
+     rounded down: under the formula by up to 1/8 at the slow end.
+     Speeds 14, 17 and 50 are the ones the added 1/8 carries up. *)
+  checkl "ramp steps"
+    (List.map T.ramp_step [ 0; 1; 2; 7; 8; 11; 13; 14; 16; 17; 50; 64; 127 ])
+    [ 8; 8; 9; 14; 16; 20; 24; 27; 32; 35; 609; 2048; 480768 ];
   check "ramp steps never fall" (List.for_all (fun n -> T.ramp_step n >= T.ramp_step (n - 1)) (List.init 127 succ));
   checkl "time log" (List.map T.time_log [ 0; 1; 2; 3; 4; 255 ]) [ 64; 64; 72; 77; 80; 128 ];
   checkl "level cut" (List.map T.level_cut [ 0; 1; 9; 99; 100 ]) [ 255; 218; 129; 1; 0 ];
@@ -80,6 +86,11 @@ let test_ramp () =
   checki "past the target: set at once" (Ramp.next r) (level 30);
   Ramp.reset r;
   checki "reset" (Ramp.next r) 0;
+  let refused f = try f (); false with Invalid_argument _ -> true in
+  check "target past a byte" (refused (fun () -> Ramp.start r ~target:256 ~increment:1));
+  check "increment past a byte" (refused (fun () -> Ramp.start r ~target:1 ~increment:256));
+  check "negative target" (refused (fun () -> Ramp.start r ~target:(-1) ~increment:1));
+  check "negative increment" (refused (fun () -> Ramp.start r ~target:1 ~increment:(-1)));
   (* a speed of time_log d - t crosses d levels in about 2^(7 + t/8)
      samples, whatever d *)
   List.iter
@@ -132,20 +143,26 @@ let test_synth () =
   let worst = ref 0 in
   Array.iteri
     (fun n v ->
-      let want = Float.to_int (Float.round (8192. *. Float.sin (2. *. Float.pi *. step *. Float.of_int n))) in
+      let want = Float.to_int (Float.round (8191. *. Float.sin (2. *. Float.pi *. step *. Float.of_int n))) in
       worst := max !worst (abs (v - want)))
     s;
   check (Printf.sprintf "middle cutoff: a sine (worst %d)" !worst) (!worst <= 2);
   (* each level below the middle lowers it by 1/8 octave *)
   let s = collect (synth ~pitch:W.square_pitch ~cut:(W.cutoff_middle - 16) ()) 4000 in
-  near "16 levels below: 2 octaves down" (Float.of_int (peak s)) 2048. 2.;
+  near "16 levels below: 2 octaves down" (Float.of_int (peak s)) 2047.75 2.;
   (* attenuation: an octave halves *)
   let w = synth ~pitch:W.square_pitch ~cut:W.cutoff_middle () in
   W.set_attenuation w T.octave;
-  near "attenuation an octave" (Float.of_int (peak (collect w 4000))) 4096. 2.;
-  (* at the top cutoff the quarter sines are 1/128 of the period: a
-     square wave, high half the time *)
+  near "attenuation an octave" (Float.of_int (peak (collect w 4000))) 4095.5 2.;
+  W.set_attenuation w max_int;
+  check "past silence: 0" (Array.for_all (( = ) 0) (collect w 1000));
+  (* at the top cutoff the four quarter sines together are 1/128 of the
+     period: a square wave, high half the time, its flat top at 8191
+     where the chip's exponent table ends *)
   let s = collect (synth ~pitch:W.square_pitch ~cut:W.cutoff_max ()) 32000 in
+  let tops = Array.fold_left (fun n v -> if v = 8191 then n + 1 else n) 0 s in
+  check (Printf.sprintf "top cutoff: flat top at 8191 (%d samples)" tops) (tops > 10000);
+  checki "a full sample keeps its sign through the ring" (W.ring 8191 8191) 8190;
   let flat = Array.fold_left (fun n v -> if abs v >= 8100 then n + 1 else n) 0 s in
   check (Printf.sprintf "top cutoff: flat %d of 32000" flat) (flat > 31000);
   let high s = Float.of_int (Array.fold_left (fun n v -> if v > 0 then n + 1 else n) 0 s) /. 32000. in
@@ -174,12 +191,12 @@ let test_synth () =
   check "resonance range" (try W.start_synth (W.create ()) ~sawtooth:false ~pulse_width:0 ~resonance:32; false with Invalid_argument _ -> true)
 
 (* A PCM sample from its code: a sign and 2^((m - 32787) / 2048) of
-   full, rounded down *)
+   8191, rounded down *)
 let decode ?(attenuation = 0) code =
   let m = code land 0x7FFF in
   let size =
     Float.to_int
-      (Float.floor (8192. *. (2. ** (-.Float.of_int ((2 * (32787 - m)) + attenuation) /. 4096.))))
+      (Float.floor (8191. *. (2. ** (-.Float.of_int ((2 * (32787 - m)) + attenuation) /. 4096.))))
   in
   if code land 0x8000 <> 0 then -size else size
 
@@ -224,10 +241,18 @@ let test_pcm () =
     if abs (s.(k) - want) > 1 then incr wrong
   done;
   checki "across the loop" !wrong 0;
-  let rom = B.rom () in
-  let w = pcm_reader rom once ~pitch:own_rate ~interpolated:true in
-  ignore (collect w once.length);
+  (* a wave that does not loop: the step past its end is already 0 *)
+  let loud = B.rom_with_codes (fun _ -> 0x7FFF) in
+  let w = pcm_reader loud once ~pitch:own_rate ~interpolated:true in
+  let s = collect w once.length in
+  checkl "not looped: the last two samples" [ s.(once.length - 2); s.(once.length - 1) ] [ decode 0x7FFF; 0 ];
   check "not looped: ends" ((not (W.active w)) && W.next w = 0);
+  let wide = B.wide_rom () in
+  let last = R.wave wide (R.waves wide - 1) in
+  check "a wave of a larger ROM"
+    (last.address + last.length > R.pcm_words loud
+    && try W.start_pcm (W.create ()) loud last ~interpolated:true; false with Invalid_argument _ -> true);
+  let rom = B.rom () in
   (* an octave up reads every other word *)
   let w = pcm_reader rom looped ~pitch:(own_rate + T.octave) ~interpolated:true in
   let s = collect w 100 in
@@ -272,12 +297,13 @@ let test_digest () =
     Buffer.add_string b (string_of_int (W.next w));
     Buffer.add_char b ' '
   done;
-  checks "synth digest" (Digest.to_hex (Digest.string (Buffer.contents b))) "ecb8ab5f2f5e0cbb4acf65857c20fe9d"
+  checks "synth digest" (Digest.to_hex (Digest.string (Buffer.contents b))) "c17daf7c3918fd77a66687764f3592cd"
 
 let run () =
   test_tables ();
   test_ramp ();
   test_synth ();
+  Mt32_wave_reference.run ();
   test_pcm ();
   test_ring ();
   test_digest ()

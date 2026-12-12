@@ -26,11 +26,14 @@
     {b PCM.} The ROM holds a sample as a sign (bit 15) and a logarithm of
     its size (bits 0-14, 1/2048 octave a unit). The wave is read at the
     pitch's speed and interpolated linearly between two samples; a looped
-    wave starts again from its beginning, any other ends the generator.
+    wave starts again from its beginning, any other ends the generator,
+    and the sample of the step that passes its end is already 0.
 
-    {b Level.} At attenuation 0 a sample peaks just below {!full}; each
+    {b Level.} At attenuation 0 the square wave or a PCM sample peaks at
+    {!full} - 1, the largest 13-bit size, so that the ring modulator
+    keeps its sign (Munt's table interpolates up to 8189); each
     {!Midi_mt32_tables.octave} of attenuation halves it. The resonance
-    sine counts double. *)
+    sine counts double, so with it a synthesised sample can pass 8191. *)
 
 type t
 
@@ -63,10 +66,13 @@ val start_synth : t -> sawtooth:bool -> pulse_width:int -> resonance:int -> unit
 
 val start_pcm : t -> Midi_mt32_rom.t -> Midi_mt32_rom.wave -> interpolated:bool -> unit
 (** A PCM wave of the ROM from its first sample, at attenuation 0 and
-    pitch 0. Without [interpolated] each sample is held until the next. *)
+    pitch 0. Without [interpolated] each sample is held until the next.
+    [Invalid_argument] for a wave that runs past this ROM's PCM words,
+    as one of a larger ROM can. *)
 
 val set_attenuation : t -> int -> unit
-(** In 1/4096 octave, 0 or more; [Invalid_argument] below 0. *)
+(** In 1/4096 octave, 0 or more; [Invalid_argument] below 0. From
+    {!Midi_mt32_tables.silence} up every sample is 0. *)
 
 val set_pitch : t -> int -> unit
 (** In 1/4096 octave, clamped to 0-{!pitch_max}. A synthesised wave of
