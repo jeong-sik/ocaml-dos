@@ -4,24 +4,30 @@
 
     {b Covox.} The byte written is the DAC's value at once.
 
-    {b Disney Sound Source.} The data port only latches the byte. A rising
-    edge of bit 3 of the control port (37Ah, SELECT IN) puts the latched
-    byte into a FIFO of 16 places, or drops it when the FIFO is full. The
-    FIFO's front is the DAC's value. On a 7 kHz grid from cycle 0 the
-    front leaves, unless it is the last: the DAC keeps the last sample.
-    Bit 6 of the status port (379h) is 1 while the FIFO is full. The FIFO
+    {b Disney Sound Source.} The data port only latches the byte. Bit 3
+    of the control port (37Ah) drives pin 17, SELECT IN, inverted. When
+    the bit goes from 1 to 0 the pin rises, and the latched byte goes into
+    a FIFO of 16 places, or is dropped when the FIFO is full (the Guide
+    strobes with 0Ch, then 04h). The FIFO's front is the DAC's value, and
+    is one of the 16. On a 7 kHz grid from cycle 0 the front leaves,
+    unless it is the last: the DAC keeps the last sample. Bit 6 of the
+    status port (379h), pin 10, is 1 while the FIFO is full. The FIFO
     starts with one silent sample.
 
     {b Ports.} The data and control ports read back what was written last.
-    Every status bit other than the Disney's bit 6 reads 0.
+    Every status bit other than the Disney's bit 6 reads 0, as in
+    DOSBox-staging.
 
     {b Time.} The Disney's FIFO is machine state: it drains whether sound
     is on or not. It moves only when asked ({!pull}), by arithmetic. A
     listener walks a copy drain by drain ({!step}); both give the same
-    FIFO at the same drain. Sources: DOSBox-staging [covox.cpp],
-    [disney.cpp], [lpt_dac.cpp] (GPL, behaviour only), which quotes the
-    {i DSS Programmer's Guide} (archive.org [dss-programmers-guide]) for
-    the FIFO, its 7 kHz clock and the pin 17 edge. *)
+    FIFO at the same drain. Sources: the {i DSS Programmer's Guide}
+    (archive.org [dss-programmers-guide]) for the 16-level FIFO, its
+    7 kHz clock, the pin 17 edge, pin 10 and the power-on state;
+    DOSBox-staging [covox.cpp], [disney.cpp], [lpt_dac.cpp] (GPL,
+    behaviour only) for the silent first sample, the front counted among
+    the 16 and the other status bits. DOSBox-staging clocks on bit 3 going
+    from 0 to 1; this module follows the Guide. *)
 
 type kind = Covox | Disney
 
@@ -31,8 +37,8 @@ val kind_names : (string * kind) list
 type t
 
 val create : kind -> t
-(** At power-on: data 80h, control 0, a Disney's FIFO holding one 80h, at
-    drain 0. *)
+(** At power-on: data 80h, control 0Ch (pin 17 low, as the BIOS leaves
+    it), a Disney's FIFO holding one 80h, at drain 0. *)
 
 val kind : t -> kind
 val copy : t -> t
@@ -65,11 +71,12 @@ val pull : t -> drain:int -> unit
     drain before {!drained}. A Covox ignores it. *)
 
 val step : t -> unit
-(** Counts one drain, as {!pull} to [drained t + 1] does. *)
+(** Counts one drain, as {!pull} to [drained t + 1] does. A Covox counts
+    none: walk a copy only while it is {!waiting}. *)
 
 val waiting : t -> bool
-(** A Disney's FIFO holds more than its front, so the next drain changes
-    the DAC. Never for a Covox. *)
+(** A Disney's FIFO holds more than its front, so the next drain moves
+    it. Never for a Covox. *)
 
 (** {1 Ports} *)
 

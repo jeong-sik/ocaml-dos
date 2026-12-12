@@ -11,10 +11,17 @@ let to_16_shift = 8
 (* The FIFO's places, the front included. *)
 let fifo_places = 16
 
-(* Control bit 3, SELECT IN: its rising edge clocks the data latch into
-   the FIFO. Status bit 6 is 1 while the FIFO is full. *)
+(* Control bit 3 drives pin 17 (SELECT IN) inverted: 1 holds the pin
+   low. The pin's rising edge, bit 3 going from 1 to 0, clocks the data
+   latch into the FIFO; the Guide strobes with 0Ch, then 04h. Status bit
+   6 is pin 10, high while the FIFO is full. *)
 let select_bit = 0x08
 let full_bit = 0x40
+
+(* The BIOS leaves pin 17 low at power-on (the Guide: "Pin 17 is normally
+   set low by the BIOS at power-on and reset"): bit 3 set, with bit 2
+   (INIT, active low) high so a printer is not held in reset. *)
+let power_on_control = 0x0C
 
 let data_port = 0x378
 let status_port = data_port + 1
@@ -40,7 +47,7 @@ let create kind =
     | Covox -> Covox_dac
     | Disney -> Disney_dac { front = silence; queued = []; drained = 0 }
   in
-  { data = silence; control = 0; device }
+  { data = silence; control = power_on_control; device }
 
 let kind t = match t.device with Covox_dac -> Covox | Disney_dac _ -> Disney
 
@@ -103,7 +110,7 @@ let write_control t ~drain v =
   pull t ~drain;
   let v = v land byte_mask in
   (match t.device with
-   | Disney_dac f when t.control land select_bit = 0 && v land select_bit <> 0 && not (full f) ->
+   | Disney_dac f when t.control land select_bit <> 0 && v land select_bit = 0 && not (full f) ->
      f.queued <- f.queued @ [ t.data ]
    | Disney_dac _ | Covox_dac -> ());
   t.control <- v

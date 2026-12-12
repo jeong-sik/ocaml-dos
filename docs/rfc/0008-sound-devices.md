@@ -56,7 +56,7 @@ General MIDI 와 MT-32 는 음원 데이터가 필요하다. 그 출처는 아�
 | OPL3 표본률 | 같은 곳, YMF262 클록 14.31818MHz / 288 | 49715.9Hz. OPL2 와 같은 격자다 |
 | SN76496 | MAME `src/devices/sound/sn76496.cpp`(BSD-3) | PCjr 와 첫 Tandy 1000 은 SN76496, 1000TX 는 NCR8496(잡음 LFSR 만 다르다). TI 칩은 주기 0 을 400h 로 친다 |
 | Tandy 판별 | DOSBox-staging `src/ints/bios.cpp`, `tandy_sound.cpp`(GPL, 동작만 읽음) | Tandy 기계는 F000:FFFE 에 FFh, PCjr 는 FDh, 그 밖은 FCh. 설정 도움말: "Most games also need the machine set to 'tandy' or 'pcjr' to work." 두 번째 DMA 컨트롤러는 C0h 를 쓰므로 Tandy 소리와 함께 둘 수 없다. 칩의 쓰기 포트는 C0h·C1h |
-| Disney Sound Source | DOSBox-staging `disney.cpp`(GPL, 동작만 읽음), *DSS Programmer's Guide*(archive.org `dss-programmers-guide`) | 데이터 포트의 바이트는 제어 포트 bit 3(SELECT IN)이 오를 때 16칸 FIFO 에 들어간다. FIFO 는 7kHz 로 빠진다. 상태 포트 bit 6 은 FIFO 가 찼을 때 1. FIFO 는 조용한 표본 하나를 담고 시작하고, 마지막 표본은 빠지지 않는다 |
+| Disney Sound Source | DOSBox-staging `disney.cpp`(GPL, 동작만 읽음), *DSS Programmer's Guide*(archive.org `dss-programmers-guide`) | Guide(2026-12-12 읽음): "16 level FIFO", "7 kHz +/- 5%", "The rising edge of the pulse on Pin 17 ... is used to clock data into the FIFO", "Pin 10 will be high when the FIFO ... is full", "Pin 17 is normally set low by the BIOS at power-on and reset", 켜기 04H·끄기 0CH. 17번 핀은 제어 bit 3 의 반전이라 핀이 오르는 때는 bit 3 이 1 에서 0 으로 내릴 때다. DOSBox-staging 은 bit 3 이 0 에서 1 로 오를 때 넣는다. FIFO 는 조용한 표본 하나를 담고 시작하고, 마지막 표본은 빠지지 않는다(staging) |
 | GUS | MAME `src/devices/bus/isa/gus.cpp`(BSD-3), DOSBox-staging `gus.cpp`(GPL, 동작만 읽음), Gravis *UltraSound SDK* | 포트 2x0h-2xFh·3x2h-3x7h, 전역 레지스터 41h-4Ch, 음성 레지스터 00h-0Dh(읽기 80h-8Dh), 출력률 = 617400 / 켠 음성 수 |
 | masc 의 소비 | masc `lib/dos_lane/dos_lane.ml`(읽기만, 2026-12-12) | `Dos_machine.create ()` 로 카드 없이 만든다. `check_snapshot_header` 가 `format <> Dos_snapshot.format_version` 이면 거절한다. 소리는 모노 `take_audio` 다 |
 
@@ -220,10 +220,12 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
 
 - `?lpt_dac:Dos_lpt_dac.kind`(`Covox | Disney`)로 LPT1(378h-37Ah)에 하나를 꽂는다. 꽂으면 BDA 의 LPT1 주소(0040:0008)가 378h 가 된다. 장비 워드(0040:0010)는 지금도 프린터 1 개를 알린다. 그래서 바꾸지 않는다. 꽂지 않으면 지금과 같다.
 - Covox: 378h 에 쓴 바이트(부호 없는 8비트)가 바로 DAC 값이다. 378h 읽기는 마지막 쓴 값이다.
-- Disney Sound Source: 37Ah bit 3 이 0 에서 1 로 오를 때 378h 의 바이트가 FIFO(16칸)에 들어간다. 찼으면 버린다. FIFO 는 사이클 0 부터 놓인 7kHz 격자에서 한 칸씩 빠진다. 마지막 칸은 남아 DAC 값을 지킨다. 379h bit 6 은 FIFO 가 찼을 때 1 이다.
+- Disney Sound Source: 37Ah bit 3 이 1 에서 0 으로 내릴 때(17번 핀이 오를 때) 378h 의 바이트가 FIFO(16칸)에 들어간다. 찼으면 버린다. FIFO 는 사이클 0 부터 놓인 7kHz 격자에서 한 칸씩 빠진다. 마지막 칸은 남아 DAC 값을 지킨다. 379h bit 6 은 FIFO 가 찼을 때 1 이다.
 - 장치 규칙(`Dos_lpt_dac`, 5a):
-  - 데이터 래치는 80h, 제어 래치는 0 으로 켠다. Disney 의 FIFO 는 80h 하나를 담고 켠다. 378h·37Ah 읽기는 마지막 쓴 값이다. 상태 포트는 Disney 의 bit 6 말고 모두 0 이다(DOSBox-staging 과 같다).
-  - FIFO 16칸은 DAC 가 내는 맨 앞 칸을 포함한다. 맨 앞 뒤로 15칸이 기다릴 수 있다. 빠짐마다 맨 앞이 나가고 다음 칸이 DAC 값이 된다. 기다리는 칸이 없으면 맨 앞이 남는다.
+  - 데이터 래치는 80h, 제어 래치는 0Ch 로 켠다. BIOS 가 17번 핀을 낮게 둔다는 Guide 를 따른다. 그래서 게임이 켜기 값 04h 를 처음 쓰면 래치의 80h 가 FIFO 에 하나 들어간다. Disney 의 FIFO 는 80h 하나를 담고 켠다. 378h·37Ah 읽기는 마지막 쓴 값이다.
+  - 넣는 가장자리는 Guide 를 따른다. Guide 의 쓰기(0Ch 다음 04h)는 두 규칙 모두에서 한 번 넣는다. staging 규칙과 다른 점은 둘이다. 바이트가 0Ch 가 아니라 04h 에서 들어간다. 끄기(04h 다음 0Ch)는 아무것도 넣지 않는다.
+  - 상태 포트는 Disney 의 bit 6 말고 모두 0 이다(DOSBox-staging). 실기의 다른 비트는 확인 필요다.
+  - FIFO 16칸은 DAC 가 내는 맨 앞 칸을 포함한다(DOSBox-staging). 맨 앞 뒤로 15칸이 기다릴 수 있다. Guide 는 맨 앞이 16칸에 드는지 말하지 않는다. 확인 필요다. 빠짐마다 맨 앞이 나가고 다음 칸이 DAC 값이 된다. 기다리는 칸이 없으면 맨 앞이 남는다.
   - 빠짐 k 는 `k / 7000` 초에 있다. 격자는 사이클 0 에서 시작한다. Guide 는 7kHz ±5% 라 적는다. 이 기계는 7000Hz 로 둔다.
   - DOSBox-staging 은 믹서가 7kHz 프레임을 부를 때 맨 앞을 내고 그 뒤에 뺀다. 그래서 새 표본이 이 모델보다 프레임 하나(약 0.14ms) 늦게 들린다. 그 프레임은 기계 시각이 아니라 믹서 시각에 놓인다.
   - DAC 값은 SB 의 8비트 표본처럼 `(v - 80h) << 8` 의 부호 있는 16비트다.

@@ -1,7 +1,7 @@
 (* RFC 0008 stage 5a: the parallel-port DACs on their own. A Covox's DAC
    is the byte last written. A Disney Sound Source takes the latched byte
-   on a rising edge of control bit 3 into a 16-place FIFO, dropping it
-   when full; the front leaves at each 7 kHz drain unless it is the last;
+   when control bit 3 falls (pin 17 rises) into a 16-place FIFO, dropping
+   it when full; the front leaves at each 7 kHz drain unless it is the last;
    status bit 6 says full. The drain grid; a FIFO drained by arithmetic is
    the FIFO drained one at a time; and the snapshot record. *)
 
@@ -23,8 +23,12 @@ let check_int name got want =
   end
 
 let silence = 0x80
-let select = 0x08
 let full = 0x40
+
+(* the Guide's control values: 04h powers the DSS up (pin 17 high), 0Ch
+   pulls pin 17 low; the strobe is 0Ch, then 04h *)
+let pin_high = 0x04
+let pin_low = 0x0C
 let places = 16
 let out16 v = (v - silence) lsl 8
 
@@ -44,8 +48,8 @@ let refused s = match load s with _ -> false | exception C.Invalid _ -> true
 (* the latched byte clocked into the FIFO at [drain] *)
 let push t ~drain v =
   L.write_data t v;
-  L.write_control t ~drain 0x00;
-  L.write_control t ~drain select
+  L.write_control t ~drain pin_low;
+  L.write_control t ~drain pin_high
 
 let test_power_on () =
   List.iter
@@ -53,7 +57,7 @@ let test_power_on () =
       let t = L.create kind in
       let at = if kind = L.Covox then "Covox" else "Disney" in
       check_int (at ^ ": data reads 80h") (L.read_data t) silence;
-      check_int (at ^ ": control reads 0") (L.read_control t) 0;
+      check_int (at ^ ": control reads 0Ch, pin 17 low") (L.read_control t) pin_low;
       check_int (at ^ ": status 0") (L.status t ~drain:0) 0;
       check_int (at ^ ": silent") (L.output t) 0;
       check (at ^ ": nothing waiting") (not (L.waiting t)))
@@ -72,7 +76,7 @@ let test_covox () =
     [ 0x00; 0x7F; 0x80; 0xFF ];
   L.write_data t 0x1FF;
   check_int "eight bits" (L.read_data t) 0xFF;
-  L.write_control t ~drain:5 select;
+  L.write_control t ~drain:5 pin_high;
   L.write_control t ~drain:9 0x0C;
   check_int "control read back" (L.read_control t) 0x0C;
   L.write_control t ~drain:9 0x10C;
@@ -85,21 +89,24 @@ let test_disney_edge () =
   let t = L.create L.Disney in
   L.write_data t 0x10;
   check_int "the data port only latches" (L.output t) 0;
-  L.write_control t ~drain:0 0x04;
-  check "other control bits do not clock" (not (L.waiting t));
-  L.write_control t ~drain:0 0x0C;
-  check "bit 3 rising clocks the byte in" (L.waiting t);
+  L.write_control t ~drain:0 0x08;
+  check "bit 2 falling clocks nothing" (not (L.waiting t));
+  L.write_control t ~drain:0 pin_low;
+  check "bit 3 held at 1 clocks nothing" (not (L.waiting t));
+  L.write_control t ~drain:0 pin_high;
+  check "bit 3 falling, pin 17 rising, clocks the byte in" (L.waiting t);
   check_int "behind the silent front" (L.output t) 0;
   L.write_data t 0x20;
-  L.write_control t ~drain:0 0x08;
+  L.write_control t ~drain:0 0x00;
   L.pull t ~drain:1;
   check_int "one drain: the clocked byte" (L.output t) (out16 0x10);
-  check "bit 3 held high clocks nothing more" (not (L.waiting t));
-  L.write_control t ~drain:1 0x00;
-  L.write_control t ~drain:1 0x08;
+  check "bit 3 held at 0 clocks nothing more" (not (L.waiting t));
+  L.write_control t ~drain:1 pin_low;
+  check "bit 3 rising, pin 17 falling, clocks nothing" (not (L.waiting t));
+  L.write_control t ~drain:1 pin_high;
   L.pull t ~drain:2;
-  check_int "a new edge clocks the new byte" (L.output t) (out16 0x20);
-  check_int "control read back" (L.read_control t) 0x08
+  check_int "the next strobe clocks the new byte" (L.output t) (out16 0x20);
+  check_int "control read back" (L.read_control t) pin_high
 
 let test_disney_fifo () =
   let t = L.create L.Disney in
@@ -141,22 +148,33 @@ let test_grid () =
          && L.drains_by ~cpu_hz c = far && L.drains_by ~cpu_hz (c - 1) = far - 1))
     [ 1_193_182; 4 * 1_193_182; 10 * 1_193_182; 1000 * 1_193_182 ]
 
-(* random edges and pulls: a FIFO pulled by arithmetic equals one stepped
-   drain by drain *)
+(* random strobes, control bytes and pulls, with bursts that fill the
+   FIFO: a FIFO pulled by arithmetic equals one stepped drain by drain *)
 let test_pull_is_steps () =
   let st = Random.State.make [| 7000 |] in
   let a = L.create L.Disney and b = L.create L.Disney in
-  let drain = ref 0 in
+  let drain = ref 0 and fulls = ref 0 in
   for _ = 1 to 3000 do
     drain := !drain + (if Random.State.int st 4 = 0 then Random.State.int st 40 else 0);
     while L.drained b < !drain do
       L.step b
     done;
-    let v = Random.State.int st 256 and c = Random.State.int st 256 in
-    List.iter (fun t -> L.write_data t v; L.write_control t ~drain:!drain c) [ a; b ];
+    let v = Random.State.int st 256 in
+    let controls =
+      match Random.State.int st 3 with
+      | 0 -> [ Random.State.int st 256 ]
+      | 1 -> [ pin_low; pin_high ]
+      | _ -> List.concat (List.init (Random.State.int st 20) (fun _ -> [ pin_low; pin_high ]))
+    in
+    List.iter
+      (fun t -> L.write_data t v; List.iter (L.write_control t ~drain:!drain) controls)
+      [ a; b ];
+    if L.status a ~drain:!drain = full then incr fulls;
+    ignore (L.status b ~drain:!drain);
     if bytes_of a <> bytes_of b then check (Printf.sprintf "at drain %d: pulled as stepped" !drain) false
   done;
-  check "the FIFO saw some use" (L.drained a > 1000)
+  check (Printf.sprintf "the FIFO was full at times (%d)" !fulls) (!fulls > 50);
+  check "and drained" (L.drained a > 1000)
 
 let test_copy () =
   let t = L.create L.Disney in
@@ -172,7 +190,7 @@ let craft ?(kind = 1) ?(n = 0) ?(samples = []) ?(drains = 0) () =
   let w = C.writer () in
   C.put_u8 w ~what:"kind" C.byte kind;
   C.put_u8 w ~what:"data" C.byte 0x80;
-  C.put_u8 w ~what:"control" C.byte 0;
+  C.put_u8 w ~what:"control" C.byte pin_low;
   if kind = 1 then begin
     C.put_u8 w ~what:"front" C.byte 0x80;
     C.put_u8 w ~what:"n" C.byte n;
