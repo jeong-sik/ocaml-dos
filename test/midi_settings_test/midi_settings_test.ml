@@ -59,7 +59,7 @@ let gm_bytes =
     [
       sysex [ 0x7E; 0x7F; 0x09; 0x01 ];
       sysex [ 0x7F; 0x7F; 0x04; 0x01; 0x21; 0x50 ];
-      [ 0xB3; 7; 100; 10; 32; 11; 90; 0; 5; 64; 127; 0xC3; 16 ];
+      [ 0xB3; 7; 100; 10; 32; 11; 90; 0; 5; 0xC3; 16 ];
       [ 0xB3; 101; 0; 100; 0; 6; 5; 38; 20 ];
       [ 0xE3; 0; 80; 0xA3; 60; 40; 0xD3; 30 ];
       [ 0xB4; 99; 1 ];
@@ -258,7 +258,9 @@ let test_refused () =
   in
   feed wide_range [ 0xE1; 0x7F; 0x7F ];
   check "a bend from a range past 7 bits is saved and read back"
-    (match save wide_range with s -> save (load s) = s | exception C.Invalid _ -> false)
+    (match save wide_range with
+     | s -> ( match load s with back -> save back = s | exception C.Invalid _ -> false)
+     | exception C.Unsaveable _ -> false)
 
 let () =
   test_round_trips ();

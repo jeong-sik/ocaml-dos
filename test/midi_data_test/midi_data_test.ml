@@ -104,6 +104,9 @@ let test_mt32 () =
      | Error (D.Unreadable _) -> true
      | Ok _ | Error _ -> false);
   with_folder mt32_pair (fun dir ->
+      (* an editor's lock file: a hidden link to nothing *)
+      Unix.symlink "nowhere" (Filename.concat dir ".#lost.rom");
+      check "a hidden link to nothing: not looked at" (Result.is_ok (D.load ~known D.Mt32 ~dir));
       Unix.symlink "nowhere" (Filename.concat dir "lost.rom");
       check "a link to nothing: the folder unreadable"
         (match D.load ~known D.Mt32 ~dir with Error (D.Unreadable _) -> true | Ok _ | Error _ -> false))
