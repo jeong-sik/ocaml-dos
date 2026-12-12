@@ -8,13 +8,6 @@
 
 open Midi_machine_fixture
 
-(* Roland DT1 to [address] on the MT-32, 7-bit address arithmetic *)
-let dt1 base n data =
-  let linear = ((base lsr 16) * 128 * 128) + (((base lsr 8) land 0x7F) * 128) + (base land 0x7F) + n in
-  let a = [ linear / (128 * 128); (linear / 128) mod 128; linear mod 128 ] in
-  let sum = List.fold_left ( + ) 0 (a @ data) in
-  (0xF0 :: [ 0x41; 0x10; 0x16; 0x12 ]) @ a @ data @ [ (128 - (sum mod 128)) mod 128; 0xF7 ]
-
 let patches = 0x050000
 let timbres = 0x080000
 let timbre_size = 246

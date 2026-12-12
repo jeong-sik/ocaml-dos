@@ -36,6 +36,14 @@ let note_off = [ 0x80; 60; 0 ]
 let hard_left = [ 0xB0; 10; 0 ]
 let mt32_note_on = [ 0x91; 60; 127 ] (* part 1 listens on channel 2 *)
 let mt32_note_off = [ 0x81; 60; 0 ]
+let mt32_hard_left = [ 0xB1; 10; 0 ]
+
+(* Roland DT1 to [base] + [n] on the MT-32, 7-bit address arithmetic *)
+let dt1 base n data =
+  let linear = ((base lsr 16) * 128 * 128) + (((base lsr 8) land 0x7F) * 128) + (base land 0x7F) + n in
+  let a = [ linear / (128 * 128); (linear / 128) mod 128; linear mod 128 ] in
+  let sum = List.fold_left ( + ) 0 (a @ data) in
+  (0xF0 :: [ 0x41; 0x10; 0x16; 0x12 ]) @ a @ data @ [ (128 - (sum mod 128)) mod 128; 0xF7 ]
 
 (* a bank of one looped constant: a held note is a constant level *)
 let constant = 16000

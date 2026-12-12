@@ -126,7 +126,7 @@ let module_alone device bytes n =
 let side_frames = 3000
 
 let test_mt32_sides () =
-  let bytes = [ 0xB1; 10; 0 ] @ mt32_note_on in
+  let bytes = mt32_hard_left @ mt32_note_on in
   let s = play_note ~midi:mt32 ~bytes ~off:mt32_note_off Mpu in
   let got = Array.init side_frames (fun i -> (s.(2 * (note_tick + i)), s.((2 * (note_tick + i)) + 1))) in
   let want = module_alone mt32 bytes side_frames in
@@ -138,7 +138,8 @@ let test_mt32_sides () =
 (* A system exclusive message cut off by a note-on, and three bytes for
    the MT-32's display, which keeps none *)
 let cut_off = [ 0xF0; 0x41; 0x91; 60; 1 ]
-let display = [ 0xF0; 0x41; 0x10; 0x16; 0x12; 0x20; 0x00; 0x00; 65; 66; 67; (128 - ((0x20 + 65 + 66 + 67) mod 128)) mod 128; 0xF7 ]
+let display_area = 0x200000
+let display = dt1 display_area 0 [ 65; 66; 67 ]
 
 let test_dropped () =
   let m = machine ~midi:mt32 Mpu in
