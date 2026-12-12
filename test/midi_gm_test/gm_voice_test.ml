@@ -304,7 +304,7 @@ let script =
     (20000, [ 0x81; 60; 0; 0x80; 67; 0; 0xB0; 64; 0 ]) ]
 
 let run_script () =
-  let s = Midi_synth.create ~rate (Midi_synth.General_midi bank) in
+  let s = Midi_synth.create ~rate ~tick:0 (Midi_synth.General_midi bank) in
   let out = Array.make (2 * seconds 0.6) 0 in
   let todo = ref script in
   for i = 0 to (Array.length out / 2) - 1 do
@@ -337,7 +337,7 @@ let test_bytes () =
      is integer arithmetic only (RFC 0009), so an amd64 host must make
      the same: a change here is a change in the sound. *)
   checki "the script's samples" d 179748677935303;
-  let s = Midi_synth.create ~rate (Midi_synth.General_midi bank) in
+  let s = Midi_synth.create ~rate ~tick:0 (Midi_synth.General_midi bank) in
   List.iter (Midi_synth.byte s) [ 0xC0; 1; 0x90; 60; 127 ];
   let a = Array.init (seconds 0.3) (fun _ -> Midi_synth.sample s; Midi_synth.mono s) in
   close "bytes reach the device" (frequency (Array.sub a (seconds 0.02) (seconds 0.25))) sine_hz ~rel:1e-4;

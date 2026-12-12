@@ -6,8 +6,8 @@ module T = Midi_mt32_tables
 module Tb = Midi_mt32_timbre
 module V = Midi_mt32_voices
 
-let part_count = 9
-let rhythm_part = 8
+let part_count = Mem.part_count
+let rhythm_part = Mem.rhythm_part
 
 type part = {
   controls : N.part;
@@ -141,11 +141,8 @@ let play t ~part ~(patch : Mem.patch) ~(timbre : Tb.t) ~(drum : Mem.drum option)
   V.play t.voices ~part ~key ~sustains:timbre.sustains ~assign_mode:patch.assign_mode ~plays:timbre.plays start
 
 (* Part.cpp:406-445 *)
-let first_drum_key = 24
-let last_drum_key = 108
 let no_drum = 127
 let rhythm_bank = 64
-let bank_m = 128 (* a setup timbre n is timbre 128 + n: bank M, then the rhythm bank *)
 let cut_closed = rhythm_bank + 6
 let cut_open = rhythm_bank + 7
 let open_key = 0
@@ -153,8 +150,7 @@ let closed_key = 1
 
 let drum_on t ~key ~velocity =
   let timbres = rhythm_bank + match Midi_mt32_rom.rhythm_timbres t.rom with Thirty -> 30 | Sixty_four -> 64 in
-  let d = if key >= first_drum_key && key <= last_drum_key then Some (Mem.drum t.memory ~key) else None in
-  match d with
+  match Mem.drum t.memory ~key with
   | Some d when d.drum_timbre <> no_drum && d.drum_timbre < timbres ->
     let cut () = V.note_off t.voices ~part:rhythm_part ~key:open_key ~pedal:false in
     let key =
@@ -168,7 +164,7 @@ let drum_on t ~key ~velocity =
       end
       else key
     in
-    let timbre = Tb.parse (Mem.timbre t.memory (bank_m + d.drum_timbre)) 0 in
+    let timbre = Tb.parse (Mem.timbre t.memory (Mem.bank_m + d.drum_timbre)) 0 in
     play t ~part:rhythm_part ~patch:(Mem.patch t.memory ~part:rhythm_part) ~timbre ~drum:(Some d) ~key ~velocity
   | Some _ | None -> ()
 

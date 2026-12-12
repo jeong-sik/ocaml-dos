@@ -16,7 +16,7 @@ let linear a = ((a land 0x7F0000) lsr 2) lor ((a land 0x7F00) lsr 1) lor (a land
 
 let parts = 8
 let rhythm_part = 8
-let all_parts = parts + 1
+let part_count = parts + 1
 let patch_temp_size = 16
 let patch_size = 8
 let patches = 128
@@ -36,7 +36,7 @@ let timbre_temp_at = linear 0x040000
    there is dropped like one to no area. *)
 let regions =
   [
-    { kind = Patch_temp; start = patch_temp_at; entry = patch_temp_size; entries = all_parts };
+    { kind = Patch_temp; start = patch_temp_at; entry = patch_temp_size; entries = part_count };
     { kind = Rhythm_temp; start = rhythm_temp_at; entry = key_size; entries = R.rhythm_keys };
     { kind = Timbre_temp; start = timbre_temp_at; entry = R.timbre_size; entries = parts };
     { kind = Patches; start = linear 0x050000; entry = patch_size; entries = patches };
@@ -148,8 +148,8 @@ let program_areas a ~part program =
 let program t ~part p = program_areas t.now ~part p
 
 let power_on rom =
-  let patch_temp = Bytes.make (all_parts * patch_temp_size) '\000' in
-  for i = 0 to all_parts - 1 do
+  let patch_temp = Bytes.make (part_count * patch_temp_size) '\000' in
+  for i = 0 to part_count - 1 do
     let p = i * patch_temp_size in
     Array.iteri (fun c v -> Bytes.set_uint8 patch_temp (p + c) v) power_patch;
     Bytes.set_uint8 patch_temp (p + level_cell) power_level;
@@ -170,7 +170,7 @@ let power_on rom =
       [
         String.init (Array.length power_system_head) (fun i -> Char.chr power_system_head.(i));
         R.reserve rom;
-        String.init all_parts (fun i -> Char.chr (i + 1));
+        String.init part_count (fun i -> Char.chr (i + 1));
         String.make 1 (Char.chr power_volume);
       ]
   in
@@ -333,8 +333,11 @@ let patch t ~part =
 type drum = { drum_timbre : int; drum_level : int; drum_pan : int }
 
 let drum t ~key =
-  let cell c = Bytes.get_uint8 t.now.rhythm_temp (((key - first_drum_key) * key_size) + c) in
-  { drum_timbre = cell drum_timbre_cell; drum_level = cell drum_level_cell; drum_pan = cell drum_pan_cell }
+  let i = key - first_drum_key in
+  if i < 0 || i >= R.rhythm_keys then None
+  else
+    let cell c = Bytes.get_uint8 t.now.rhythm_temp ((i * key_size) + c) in
+    Some { drum_timbre = cell drum_timbre_cell; drum_level = cell drum_level_cell; drum_pan = cell drum_pan_cell }
 
 let timbre_temp t ~part = Bytes.sub_string t.now.timbre_temp (part * R.timbre_size) R.timbre_size
 let timbre t n = Bytes.sub_string t.now.timbres (n * R.padded_timbre) R.timbre_size

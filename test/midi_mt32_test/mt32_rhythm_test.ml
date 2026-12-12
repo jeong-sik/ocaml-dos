@@ -12,6 +12,10 @@ let rhythm () =
   drum 40 0;
   on p ~part:8 40;
   checks "a rhythm key plays its timbre" (show p 8) "40p0";
+  let edge = engine () in
+  write edge timbre_memory (codes (timbre ~plays:1 []));
+  List.iter (fun key -> write edge (address rhythm_setup ((key - 24) * 4)) [ 0; 100; 7; 0 ]; on edge ~part:8 key) [ 24; 108 ];
+  checks "keys 24 and 108 play" (show edge 8) "24p0 108p1";
   on p ~part:8 23;
   on p ~part:8 109;
   drum 42 94;
