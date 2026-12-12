@@ -353,8 +353,8 @@ let test_run () =
 (* Every guest-writable corner: limits equal or crossed, increments 0 and
    the largest, positions at 0 and the top, every way to meet a limit,
    rollover, ramps from start to start. [run] takes at most one step a
-   frame (each pass of its loop moves at least one frame), so a million
-   frames finish; and it still equals stepping. *)
+   frame (each pass of its loop moves at least one frame), so a hundred
+   thousand frames finish; and it still equals stepping. *)
 let test_edges () =
   let top = (1 lsl 29) - 1 in
   let positions = [ 0; 100 * sample; top ] in

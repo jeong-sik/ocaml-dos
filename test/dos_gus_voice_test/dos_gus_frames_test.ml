@@ -129,6 +129,10 @@ let test_frames () =
     (match G.render_frame g with _ -> false | exception Invalid_argument _ -> true);
   play g 0 ~control:irq ~until:10;
   check_int "in reset a voice set to flag wakes nothing" (G.due_at g ~hz) max_int;
+  reg8 g ~now:500 r_reset running;
+  check_int "out of reset it wakes at its end" (G.due_at g ~hz) (frame ~start:500 ~n:14 10);
+  reg8 g r_reset 0;
+  let g = G.create () in
   let c0 = 1_000 in
   reg8 g ~now:c0 r_reset running;
   check_int "out of reset: the grid starts" (G.next_frame g ~hz) (frame ~start:c0 ~n:14 1);
@@ -147,6 +151,18 @@ let test_frames () =
   check_int "32 voices: 19293 frames a second" (position g 0) (44_100 + 19_293);
   reg8 g ~now:(c1 + hz) r_voices 0;
   check_int "fewer than 14 is 14" (G.next_frame g ~hz) (frame ~start:(c1 + hz) ~n:14 1);
+  (* the same count again leaves the grid: a program writing 0Eh more
+     often than a frame does not hold the voices still *)
+  let c2 = c1 + hz in
+  let c = ref c2 in
+  while !c < c2 + (hz / 10) do
+    c := !c + 50;
+    advance g !c;
+    reg8 g ~now:!c r_voices 13
+  done;
+  check_int "0Eh rewritten every 50 cycles: the grid holds" (G.next_frame g ~hz)
+    (frame ~start:c2 ~n:14 (((!c - c2) * frame_hz_base / (14 * hz)) + 1));
+  check_int "and the voice moved a tenth of a second" (position g 0) (44_100 + 19_293 + 4_410);
   (* 4Ch bit 0 stops the voices; the grid starts where it lets go *)
   reg8 g r_reset 0;
   check_int "reset: no frame" (G.next_frame g ~hz) max_int;
@@ -182,6 +198,17 @@ let test_voice_irq () =
   check_int "from 3: 5" (read8 g r_irq_source) (0x40 lor 0x20 lor 5);
   check_int "then 9" (read8 g r_irq_source) (0x40 lor 0x20 lor 9);
   check_int "round to 2" (read8 g r_irq_source) (0x40 lor 0x20 lor 2);
+  (* flagged voices take turns: one flagged again waits for the others *)
+  List.iter (fun v -> voice g v; reg8 g r_wave flag) [ 3; 9 ];
+  check_int "turns: 3" (read8 g r_irq_source) (0x40 lor 0x20 lor 3);
+  voice g 3;
+  reg8 g r_wave flag;
+  check_int "turns: 9 before 3 again" (read8 g r_irq_source) (0x40 lor 0x20 lor 9);
+  check_int "turns: then 3" (read8 g r_irq_source) (0x40 lor 0x20 lor 3);
+  check_int "turns: none, last 3" (read8 g r_irq_source) (0xE0 lor 3);
+  voice g 2;
+  reg8 g r_wave flag;
+  check_int "turns: 2 from 3 round" (read8 g r_irq_source) (0x40 lor 0x20 lor 2);
   voice g 4;
   reg8 g r_volume_control flag;
   reg8 g r_wave flag;
@@ -298,7 +325,7 @@ let test_pull_equals_walk () =
 
 (* A guest that fills all 32 voices with corners (limits equal, loops both
    ways, increments 0 and the largest, rollover with its flag on) cannot
-   stall the machine: ten seconds pull in one advance, and after every
+   stall the machine: ten seconds pull a second at a time, and after every
    advance the next event lies after [now], so the step loop moves on. *)
 let test_guest_corners () =
   let g = ready () in
@@ -335,6 +362,38 @@ let test_guest_corners () =
       advance g due;
       ignore (read8 g r_irq_source)
     end
+  done
+
+(* The cached 2X6 voice bits and wake-up frame are not in the record:
+   a card rebuilt from its record works them out afresh, so after every
+   operation the live card must agree with it. Random register writes,
+   voice counts, resets, 8Fh reads and pulls. *)
+let test_cache () =
+  let st = Random.State.make [| 6; 3 |] in
+  let int n = Random.State.int st n in
+  let g = ready () in
+  let now = ref 0 in
+  let agrees what =
+    let r = G.read_state (C.reader (bytes_of g)) in
+    if G.due_at r ~hz <> G.due_at g ~hz || inp r G.irq_status_port <> inp g G.irq_status_port
+       || G.irq_line r <> G.irq_line g
+    then check (Printf.sprintf "the cache after %s at %d" what !now) false
+  in
+  for _ = 1 to 3_000 do
+    (match int 8 with
+     | 0 | 1 ->
+       voice g (int 32);
+       let r = int 14 in
+       let v = if r = r_wave || r = r_volume_control then int 0x100 lsl 8 else int 0x10000 in
+       reg16 g ~now:!now r (if r = r_end_high || r = r_start_high || r = r_position_high then v land 0x3 else v);
+       agrees "a voice write"
+     | 2 -> ignore (read8 g r_irq_source); agrees "8Fh"
+     | 3 -> reg8 g ~now:!now r_voices (int 32); agrees "0Eh"
+     | 4 -> reg8 g ~now:!now r_reset (List.nth [ 0; 1; 3; 7 ] (int 4)); agrees "4Ch"
+     | _ ->
+       now := !now + 1 + int 20_000;
+       advance g !now;
+       agrees "a pull")
   done
 
 (* record offsets *)
@@ -384,6 +443,7 @@ let () =
   test_render ();
   test_pull_equals_walk ();
   test_guest_corners ();
+  test_cache ();
   test_state ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n" !failed;

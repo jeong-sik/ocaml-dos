@@ -204,17 +204,22 @@ let start_frames t ~now =
   t.frames <- 0
 
 (* 8Fh: the first active voice with a flag from [irq_voice] on, round the
-   active ones (DOSBox-staging's round robin); [clear], for a 3X5 read,
-   takes that voice's flags down. With no flag up it names [irq_voice]
-   with both bits clear of a flag. *)
+   active ones; [clear], for a 3X5 read, takes that voice's flags down
+   and moves [irq_voice] on to the next flagged voice after it, if any
+   (DOSBox-staging's pointer moves on when a read clears its voice; the
+   SDK: "this register will behave like a fifo"). With no flag up it
+   names [irq_voice] with both bits clear of a flag. *)
 let irq_source t ~clear =
   let flagged i = Dos_gus_voice.wave_irq t.voices.(i) || Dos_gus_voice.volume_irq t.voices.(i) in
-  let from = if t.irq_voice < t.active then t.irq_voice else 0 in
-  let rec find k = if k = t.active then None else
-      let i = (from + k) mod t.active in
-      if flagged i then Some i else find (k + 1)
+  let find ~from =
+    let from = if from < t.active then from else 0 in
+    let rec go k = if k = t.active then None else
+        let i = (from + k) mod t.active in
+        if flagged i then Some i else go (k + 1)
+    in
+    go 0
   in
-  match find 0 with
+  match find ~from:t.irq_voice with
   | None -> t.irq_voice lor source_always lor source_no_volume lor source_no_wave
   | Some i ->
     let v = t.voices.(i) in
@@ -225,7 +230,7 @@ let irq_source t ~clear =
     in
     if clear then begin
       Dos_gus_voice.clear_irqs v;
-      t.irq_voice <- i;
+      t.irq_voice <- Option.value (find ~from:(i + 1)) ~default:i;
       refresh_voices t
     end;
     value
@@ -342,10 +347,15 @@ let write_register t ~now value =
   let high = value lsr byte_bits in
   match register ~reading:false t.select with
   | Active_voices ->
-    (* the frame grid starts again at the new rate *)
-    t.active <- max min_voices (min max_voices ((high land voices_field) + 1));
-    start_frames t ~now;
-    refresh_voices t
+    (* a new count starts the frame grid again at its rate; the same count
+       leaves the grid alone (DOSBox-staging), or a program writing 0Eh
+       more often than a frame would hold the voices still *)
+    let active = max min_voices (min max_voices ((high land voices_field) + 1)) in
+    if active <> t.active then begin
+      t.active <- active;
+      start_frames t ~now;
+      refresh_voices t
+    end
   | Dma_control ->
     (* a write takes the terminal count flag down (MAME) *)
     t.dma_control <- high;

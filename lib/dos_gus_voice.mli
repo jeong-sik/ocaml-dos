@@ -8,9 +8,10 @@
     the volume, in 1/512 of a step of the 12-bit log volume. Each frame a
     counter that is not stopped (control bits 0 and 1 clear) moves by its
     increment, up or down as bit 6 says. When it reaches or passes its end
-    (or, going down, its start) it sets its IRQ flag if bit 5 asks, then
-    loops (bit 3) from the other limit carrying the overshoot, turning
-    round first if bit 4 says so, or stops (bit 0) at the limit. With the
+    (or, going down, its start) it sets its IRQ flag if bit 5 asks. Then,
+    with bit 3, it loops carrying the overshoot: from the other limit, or
+    with bit 4 back from the same limit the other way. Without bit 3 it
+    stops (bit 0) at the limit. With the
     volume control's rollover bit (bit 2) and no wave loop, the wave sets
     its flag and runs on, flagging again every frame it is past the end.
     A counter wraps at its width, 29 bits and 21. The SDK 2.10 gives the

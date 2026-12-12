@@ -37,11 +37,12 @@
 
     The voice registers 00h-0Dh (read at 80h-8Dh) are the voice 3X2
     selects, active or not. 8Fh names the first active voice with a flag
-    up, looking from the one it named last and round the active voices
-    (DOSBox-staging): bits 4-0 the voice, bit 5 set, bit 6 clear for its
-    volume flag, bit 7 clear for its wave flag. Its 3X5 read takes that
-    voice's flags down. With no flag up it reads E0h and the voice it
-    named last.
+    up, looking round the active voices: bits 4-0 the voice, bit 5 set,
+    bit 6 clear for its volume flag, bit 7 clear for its wave flag. Its
+    3X5 read takes that voice's flags down and looks next from the
+    flagged voice after it, so flagged voices take turns
+    (DOSBox-staging; the SDK: "behave like a fifo"). With no flag up it
+    reads E0h and the voice it named last.
 
     The IRQ line is high while the IRQ status is not zero, the mix control
     has enabled the latches and 4Ch bit 2 enables the GF1's IRQs (the SDK:
@@ -106,7 +107,7 @@ val dram_byte : t -> int -> int
     active voice moves once a frame, 617400 / n frames a second for n
     active voices (the SDK's 1,000,000 / (1.619695497 n): 44.1kHz with
     14). The frames fall on a grid from the cycle the GF1 left reset or
-    0Eh was last written. *)
+    0Eh last changed the count. *)
 
 val due_at : t -> hz:int -> int
 (** The CPU cycle of the next event, [max_int] when nothing runs. [hz] is
