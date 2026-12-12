@@ -1,0 +1,6 @@
+; MIDI synthesis (RFC 0009). Depends on nothing of the DOS machine, so it
+; can move to a repository of its own and also serve ocaml-msx.
+(library
+ (name midi_synth)
+ (public_name ocaml-dos.midi_synth)
+ (wrapped false))
