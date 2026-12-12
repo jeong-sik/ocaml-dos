@@ -87,9 +87,11 @@ type error =
 
 val error_message : error -> string
 
-type wave = { address : int; length : int; looped : bool; pitch : int }
+type wave = { address : int; length : int; looped : bool; pitch : int; tune_fixed : bool }
 (** One PCM wave: [address] and [length] in 16-bit words. [pitch] is the
-    16-bit word the pitch generator adds (stage 5). *)
+    16-bit word the pitch generator adds. [tune_fixed] is bit 0 of the
+    length byte: the master tune moves the wave only when it is clear
+    (Munt TVP.cpp:204). *)
 
 type t
 
