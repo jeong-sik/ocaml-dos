@@ -1,6 +1,7 @@
 (** The sound data a [--midi] flag asks for, found in the folder of
     [--midi-dir] (RFC 0009 「음원 데이터 찾기」). Shared by the
-    command-line tools. File names match in any case. *)
+    command-line tools. File names match in any case. A name that starts
+    with a dot and anything that is not a file are not looked at. *)
 
 type kind =
   | Gm  (** General MIDI from the folder's one SoundFont 2 file, [*.sf2] *)

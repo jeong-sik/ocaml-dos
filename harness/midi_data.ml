@@ -29,9 +29,19 @@ let error_message = function
 
 let ( let* ) = Result.bind
 
+(* A name that starts with a dot is hidden: macOS leaves ._bank.sf2
+   beside bank.sf2 on a FAT disk, and it is no second bank. Folders do
+   not count either. *)
+let hidden name = String.length name > 0 && name.[0] = '.'
+
 let entries dir =
   match Sys.readdir dir with
-  | names -> Ok (List.sort compare (Array.to_list names))
+  | names ->
+    Ok
+      (List.sort compare
+         (List.filter
+            (fun n -> (not (hidden n)) && Sys.is_regular_file (Filename.concat dir n))
+            (Array.to_list names)))
   | exception Sys_error reason -> Error (Unreadable reason)
 
 let read path =

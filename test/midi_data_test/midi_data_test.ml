@@ -63,7 +63,21 @@ let test_gm () =
   check "two banks, named in order"
     (load D.Gm [ ("b.sf2", sf2); ("a.sf2", sf2) ] = Error (D.Several [ "a.sf2"; "b.sf2" ]));
   check "a bank that does not parse"
-    (match load D.Gm [ ("x.sf2", "not a bank") ] with Error (D.Bad_bank _) -> true | Ok _ | Error _ -> false)
+    (match load D.Gm [ ("x.sf2", "not a bank") ] with Error (D.Bad_bank _) -> true | Ok _ | Error _ -> false);
+  (* macOS writes ._bank.sf2 beside bank.sf2 on a FAT disk; a folder
+     named like a bank is no bank either *)
+  check "a hidden name and a folder are not banks"
+    (with_folder
+       [ ("bank.sf2", sf2); ("._bank.sf2", "AppleDouble") ]
+       (fun dir ->
+         let sub = Filename.concat dir "old.sf2" in
+         Sys.mkdir sub 0o755;
+         Fun.protect
+           ~finally:(fun () -> Sys.rmdir sub)
+           (fun () ->
+             match D.load ~known D.Gm ~dir with
+             | Ok (Midi_synth.General_midi _) -> true
+             | Ok (Midi_synth.Silent | Midi_synth.Mt32 _) | Error _ -> false)))
 
 let test_mt32 () =
   check "the MT-32 pair" (model (load D.Mt32 mt32_pair) = Some Midi_mt32_rom.Mt32);

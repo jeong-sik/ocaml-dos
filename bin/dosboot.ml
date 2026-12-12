@@ -254,7 +254,7 @@ let () =
        Arg.Symbol (List.map fst Midi_data.kinds, fun s -> midi := List.assoc_opt s Midi_data.kinds),
        "  MIDI 음원을 고른다(RFC 0009). gm 은 --midi-dir 의 .sf2 하나로 General MIDI 를, \
         mt32 는 MT32_CONTROL.ROM·MT32_PCM.ROM(없으면 CM32L_CONTROL.ROM·CM32L_PCM.ROM)으로 \
-        MT-32 를 낸다. 330h 에 MPU-401 을 꽂고, SB 의 MIDI 도 이 음원으로 간다. --audio-out 이 있어야 들린다");
+        MT-32 를 낸다. 330h 에 MPU-401 을 꽂고, SB 의 MIDI 도 이 음원으로 간다. --audio-out 이 없으면 시작하지 않는다");
       ("--midi-dir", Arg.Set_string midi_dir, "DIR  --midi 의 음원 데이터가 든 폴더");
       ("--tandy-sound", Arg.Set tandy_sound,
        "  C0h·C1h 에 Tandy·PCjr 의 3음 칩(SN76496)을 꽂는다. SB16 과 함께 쓸 수 없다(RFC 0008)");
@@ -288,10 +288,12 @@ let () =
   in
   (* 요청한 음원을 낼 수 없으면 부팅 전에 멈춘다(RFC 0009) *)
   let midi =
-    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
-    | Ok (Some _) when !audio_out = "" ->
+    (* the data is read only when it will be heard *)
+    if Option.is_some !midi && !audio_out = "" then begin
       prerr_endline "--midi needs --audio-out: the module is heard only there";
       exit 2
+    end;
+    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
     | Ok device -> device
     | Error e ->
       prerr_endline e;

@@ -674,7 +674,7 @@ dune build --root . --profile release
   더 꽂는다(SB16 과는 함께 쓸 수 없다). `--lpt-dac covox|disney` 는 LPT1 에 Covox 나
   Disney Sound Source 를 더 꽂는다. `--gus` 는 Gravis UltraSound 를 더 꽂는다.
 - `--midi gm|mt32` 와 `--midi-dir DIR` 은 `dosboot` 와 같다. `--audio-cmd` 가
-  있어야 들린다. `--state` 로 이어 할 때는 상태 파일의 기계에 MPU-401 이 있어야
+  없으면 시작하지 않는다. `--state` 로 이어 할 때는 상태 파일의 기계에 MPU-401 이 있어야
   330h 가 들린다.
 - `--cpu 286|386` 은 CPU 모델을 고른다(`dosboot --cpu` 와 같다). 기본은 286
   이다. 386 이 필요한 게임은 `--cpu 386` 없이 시작하면 첫 386 명령에서

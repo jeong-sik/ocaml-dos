@@ -260,7 +260,7 @@ let () =
        Arg.Symbol (List.map fst Midi_data.kinds, fun s -> midi := List.assoc_opt s Midi_data.kinds),
        "  MIDI 음원을 고른다(RFC 0009). gm 은 --midi-dir 의 .sf2 하나로 General MIDI 를, \
         mt32 는 MT32_CONTROL.ROM·MT32_PCM.ROM(없으면 CM32L_CONTROL.ROM·CM32L_PCM.ROM)으로 \
-        MT-32 를 낸다. 330h 에 MPU-401 을 꽂고, SB 의 MIDI 도 이 음원으로 간다. --audio-cmd 가 있어야 들린다. \
+        MT-32 를 낸다. 330h 에 MPU-401 을 꽂고, SB 의 MIDI 도 이 음원으로 간다. --audio-cmd 가 없으면 시작하지 않는다. \
         --state 로 이어 할 때는 상태 파일의 기계에 MPU-401 이 있어야 330h 가 들린다");
       ("--midi-dir", Arg.Set_string midi_dir, "DIR  --midi 의 음원 데이터가 든 폴더") ]
   in
@@ -278,10 +278,12 @@ let () =
   in
   (* 요청한 음원을 낼 수 없으면 시작하기 전에 멈춘다(RFC 0009) *)
   let midi =
-    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
-    | Ok (Some _) when !audio_cmd = "" ->
+    (* the data is read only when it will be heard *)
+    if Option.is_some !midi && !audio_cmd = "" then begin
       prerr_endline "--midi needs --audio-cmd: the module is heard only there";
       exit 2
+    end;
+    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
     | Ok device -> device
     | Error e ->
       prerr_endline e;

@@ -2,7 +2,7 @@
    own: the midi_ tests). The bytes of the MPU-401, of the DSP's UART mode
    and of its 38h reach the module start_audio was given: a held note
    sounds at the module's level, halved, on the side it is panned to,
-   from the FM chip's first tick after the byte. Sound turned on late
+   from the FM chip's first tick at or after the byte. Sound turned on late
    gives the samples a start at 0 gives from there, the MT-32's too. A
    COM program that plays a note through 330h sounds; the samples are
    the same however often the host takes them, and with sound on or off
