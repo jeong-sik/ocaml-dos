@@ -8,7 +8,8 @@ module Mem = Midi_mt32_memory
 module B = Mt32_rom_builder
 
 let rom = lazy (B.rom ())
-let fresh () = Mem.create (Lazy.force rom)
+let fresh () = Mem.create (R.profile (Lazy.force rom))
+let rom_timbres () = R.timbres (Lazy.force rom)
 
 let patch_temp = 0x030000
 let rhythm_temp = 0x030110
@@ -17,7 +18,7 @@ let patches = 0x050000
 let timbre_memory = 0x080000
 let system = 0x100000
 
-let peek m a = match Mem.peek m a with Some v -> v | None -> -1
+let peek m a = match Mem.peek m ~rom_timbres:(rom_timbres ()) a with Some v -> v | None -> -1
 let peeks m base n = List.init n (fun i -> peek m (address base i))
 let timbre_bytes i = List.init R.timbre_size (fun j -> Char.code (R.timbres (Lazy.force rom)).[(i * 256) + j])
 
@@ -71,9 +72,9 @@ let test_power_on () =
   checkl "channel 9" (Mem.parts_of_channel m 8) [ 7 ];
   checkl "channel 10" (Mem.parts_of_channel m 9) [ 8 ];
   checki "master tune" (Mem.master_tune m) 0;
-  check "display not kept" (Mem.peek m 0x200000 = None);
-  check "no area" (Mem.peek m 0x060000 = None);
-  check "after timbre temp" (Mem.peek m (address timbre_temp (8 * 246)) = None)
+  check "display not kept" (peek m 0x200000 = -1);
+  check "no area" (peek m 0x060000 = -1);
+  check "after timbre temp" (peek m (address timbre_temp (8 * 246)) = -1)
 
 let test_messages () =
   let m = fresh () in

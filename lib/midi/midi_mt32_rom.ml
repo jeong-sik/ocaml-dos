@@ -88,14 +88,7 @@ type t = {
   waves : wave array;
   timbres : string;
   rhythm_timbres : rhythm_count;
-  rhythm_setup : string;
-  reserve : string;
-  pan : string;
-  programs : string;
-  rhythm_max : string;
-  patch_max : string;
-  system_max : string;
-  timbre_max : string;
+  profile : Midi_mt32_profile.t;
 }
 
 let control_window = 0x10000 (* Synth.h:75 CONTROL_ROM_SIZE *)
@@ -115,11 +108,13 @@ let wave_loop_bit = 0x80
 let wave_tune_bit = 0x01
 
 (* Timbres (Structures.h:46-104, 153-156) *)
-let common_size = 14
-let partial_size = 58
+module P = Midi_mt32_profile
+
+let common_size = P.common_size
+let partial_size = P.partial_size
 let partials = 4
-let timbre_size = common_size + (partials * partial_size)
-let padded_timbre = 256
+let timbre_size = P.timbre_size
+let padded_timbre = P.padded_timbre
 let timbre_count = 256
 let bank_size = 64
 let bank_b_first = 64
@@ -127,21 +122,15 @@ let rhythm_first = 192
 let mute_byte = 12
 let thirty = 30
 
-let rhythm_keys = 85
-let key_size = 4
-let parts = 8
-let reserve_size = parts + 1
-let pan_size = parts + 1
+let rhythm_keys = P.rhythm_keys
+let key_size = P.key_size
+let parts = P.parts
+let reserve_size = P.part_count
+let pan_size = P.part_count
 let rhythm_max_size = key_size
-let patch_max_size = 16
-let system_max_size = 23
+let patch_max_size = P.patch_max_size
+let system_max_size = P.system_max_size
 let timbre_max_size = common_size + partial_size
-let programs_max = 127
-
-(* A patch names timbre group * 64 + number; these keep it on one of
-   the 256 timbres. *)
-let group_max = 3
-let number_max = bank_size - 1
 
 exception Bad of error
 
@@ -272,34 +261,35 @@ let load ~known ~control ~pcm =
     else
       try
         let get = table control in
-        let timbre_max = padded_max (get Timbre_max ~at:map.timbre_max ~size:timbre_max_size) in
-        let programs = get Programs ~at:map.programs ~size:parts in
-        String.iteri
-          (fun part c ->
-            if Char.code c > programs_max then raise (Bad (Program_outside { part; program = Char.code c })))
-          programs;
-        let patch_max = get Patch_max ~at:map.patch_max ~size:patch_max_size in
-        List.iter
-          (fun (cell, limit) ->
-            let value = byte patch_max cell in
-            if value > limit then raise (Bad (Patch_maximum { cell; value })))
-          [ (0, group_max); (1, number_max) ];
+        let timbre_max = get Timbre_max ~at:map.timbre_max ~size:timbre_max_size in
+        let profile =
+          match
+            P.make
+              ~rhythm_setup:(get Rhythm_keys ~at:map.rhythm_keys ~size:(rhythm_keys * key_size))
+              ~reserve:(get Reserve ~at:map.reserve ~size:reserve_size)
+              ~pan:(get Pan ~at:map.pan ~size:pan_size)
+              ~programs:(get Programs ~at:map.programs ~size:parts)
+              ~rhythm_max:(get Rhythm_max ~at:map.rhythm_max ~size:rhythm_max_size)
+              ~patch_max:(get Patch_max ~at:map.patch_max ~size:patch_max_size)
+              ~system_max:(get System_max ~at:map.system_max ~size:system_max_size)
+              ~timbre_max
+          with
+          | Ok p -> p
+          | Error (P.Program_outside { part; program }) -> raise (Bad (Program_outside { part; program }))
+          | Error (P.Patch_maximum { cell; value }) -> raise (Bad (Patch_maximum { cell; value }))
+          | Error (P.Length _ as e) ->
+            (* every table above is cut to the profile's length *)
+            invalid_arg ("Midi_mt32_rom.load: " ^ P.error_message e)
+        in
         Ok
           {
             name = c.name;
             model = c.model;
             pcm = unshuffle pcm;
             waves = waves control map ~words:(pcm_bytes / 2);
-            timbres = timbres control map ~max:timbre_max;
+            timbres = timbres control map ~max:(padded_max timbre_max);
             rhythm_timbres = map.rhythm_timbres;
-            rhythm_setup = get Rhythm_keys ~at:map.rhythm_keys ~size:(rhythm_keys * key_size);
-            reserve = get Reserve ~at:map.reserve ~size:reserve_size;
-            pan = get Pan ~at:map.pan ~size:pan_size;
-            programs;
-            rhythm_max = get Rhythm_max ~at:map.rhythm_max ~size:rhythm_max_size;
-            patch_max;
-            system_max = get System_max ~at:map.system_max ~size:system_max_size;
-            timbre_max;
+            profile;
           }
       with Bad e -> Error e)
 
@@ -311,11 +301,4 @@ let waves t = Array.length t.waves
 let wave t i = t.waves.(i)
 let timbres t = t.timbres
 let rhythm_timbres t = t.rhythm_timbres
-let rhythm_setup t = t.rhythm_setup
-let reserve t = t.reserve
-let pan t = t.pan
-let programs t = t.programs
-let rhythm_max t = t.rhythm_max
-let patch_max t = t.patch_max
-let system_max t = t.system_max
-let timbre_max t = t.timbre_max
+let profile t = t.profile

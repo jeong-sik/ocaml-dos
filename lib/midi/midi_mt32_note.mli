@@ -6,12 +6,12 @@
     Munt reads them live from the timbre memory, so an edit of a
     sounding timbre changes the sound there and not here. *)
 
-type system = {
+type system = Midi_mt32_settings.system = {
   mutable master_volume : int;  (** 0-100 *)
   mutable master_tune : int;  (** a pitch offset in 1/4096 octave *)
 }
 
-type part = {
+type part = Midi_mt32_settings.controls = {
   mutable volume : int;  (** 0-100 *)
   mutable expression : int;  (** 0-100 *)
   mutable modulation : int;  (** 0-127 *)

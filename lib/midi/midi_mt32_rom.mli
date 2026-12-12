@@ -156,18 +156,6 @@ val rhythm_timbres : t -> rhythm_count
 val rhythm_keys : int
 (** 85 rhythm keys, MIDI keys 24-108. *)
 
-val rhythm_setup : t -> string
-(** [rhythm_keys] × 4 bytes as the ROM has them: timbre, level, pan,
-    reverb. *)
-
-val reserve : t -> string
-val pan : t -> string
-val programs : t -> string
-
-val rhythm_max : t -> string
-val patch_max : t -> string
-val system_max : t -> string
-
-val timbre_max : t -> string
-(** {!padded_timbre} bytes: the common maxima, the partial maxima four
-    times, then zeros for the padding. *)
+val profile : t -> Midi_mt32_profile.t
+(** The tables the memory needs: the rhythm key setup, the partial
+    reserve, the parts' power-on pan and programs, and the maxima. *)

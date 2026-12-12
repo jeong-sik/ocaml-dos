@@ -1,7 +1,13 @@
 (* What the envelopes of one partial read. See midi_mt32_note.mli. *)
 
-type system = { mutable master_volume : int; mutable master_tune : int }
-type part = { mutable volume : int; mutable expression : int; mutable modulation : int; mutable bend : int }
+type system = Midi_mt32_settings.system = { mutable master_volume : int; mutable master_tune : int }
+
+type part = Midi_mt32_settings.controls = {
+  mutable volume : int;
+  mutable expression : int;
+  mutable modulation : int;
+  mutable bend : int;
+}
 
 type t = {
   key : int;

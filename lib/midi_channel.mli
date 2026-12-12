@@ -30,6 +30,8 @@ type t
 
 val create : unit -> t
 
+val copy : t -> t
+
 val program : t -> int
 val bank : t -> int
 (** The bank the current program was chosen from. *)

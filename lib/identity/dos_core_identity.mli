@@ -11,8 +11,9 @@
 
 val source_digest : string
 (** Lowercase hex MD5 over every [.ml] and [.mli] file in the core's [lib/]
-    directory (the CPU and the DOS machine), each taken with its base name
-    and length, in name order. Computed by the build, never written by hand. *)
+    directory (the CPU, the DOS machine and the MIDI settings), each taken
+    with its base name and length, in name order. Computed by the build,
+    never written by hand. *)
 
 val source_files : int
 (** How many files went into {!source_digest}. *)

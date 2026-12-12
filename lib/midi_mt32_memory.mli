@@ -19,6 +19,15 @@
     synthesiser (stage 5) reads the parameters of a note from these
     arrays when the note starts.
 
+    {b Without the ROM.} Only a {!Midi_mt32_profile} of the control ROM
+    is needed: its maxima and power-on values. Timbre banks A, B and
+    rhythm are the ROM's and never change, so a timbre temp copied from
+    one of them keeps the timbre's number, and the bytes are taken from
+    the ROM's timbres when they are read ([rom_timbres], the 256 padded
+    timbres in bank order). Bank M is kept here. The machine follows
+    the memory this way with sound off and saves it (RFC 0009
+    「스냅숏」); the sound reads it with the ROM.
+
     Behaviour follows Munt (mt32emu/src, f5b968c): [Synth.cpp:1340-1416]
     the message checks, [Synth.cpp:1524-1646] addresses and parts,
     [Synth.cpp:1741-1960] what a write to each area does,
@@ -49,10 +58,14 @@ type outcome =
 
 type t
 
-val create : Midi_mt32_rom.t -> t
-(** The power-on state: ROM timbres in banks A, B and rhythm, bank M
-    zero, patch [i] on timbre [i], parts 1-8 on the ROM's programs,
-    MIDI channels 2-10 for parts 1-8 and rhythm. *)
+val create : Midi_mt32_profile.t -> t
+(** The power-on state: bank M zero, patch [i] on timbre [i], parts 1-8
+    on the profile's programs, MIDI channels 2-10 for parts 1-8 and
+    rhythm. *)
+
+val copy : t -> t
+
+val profile : t -> Midi_mt32_profile.t
 
 val sysex : t -> string -> outcome
 (** A message as {!Midi_parser.Sysex} gives it: the 7-bit bytes between
@@ -79,7 +92,7 @@ val program : t -> part:int -> int -> change list
 val reset : t -> unit
 (** Back to the power-on state, as an All Reset message does. *)
 
-val peek : t -> int -> int option
+val peek : t -> rom_timbres:string -> int -> int option
 (** The byte at an address written as [0xAABBCC] (three 7-bit bytes);
     [None] outside every kept area. *)
 
@@ -119,12 +132,12 @@ type drum = {
 val drum : t -> key:int -> drum option
 (** The rhythm setup of MIDI key 24-108; [None] for any other key. *)
 
-val timbre_temp : t -> part:int -> string
-(** The {!Midi_mt32_rom.timbre_size} bytes of part 0-7's timbre. *)
+val timbre_temp : t -> part:int -> rom_timbres:string -> string
+(** The {!Midi_mt32_profile.timbre_size} bytes of part 0-7's timbre. *)
 
-val timbre : t -> int -> string
-(** The {!Midi_mt32_rom.timbre_size} bytes of timbre 0-255, numbered
-    as {!Midi_mt32_rom.timbres} numbers them; bank M holds what SysEx
+val timbre : t -> int -> rom_timbres:string -> string
+(** The {!Midi_mt32_profile.timbre_size} bytes of timbre 0-255: bank A
+    0-63, B 64-127, M 128-191, rhythm 192-255. Bank M holds what SysEx
     wrote. *)
 
 val master_volume : t -> int
