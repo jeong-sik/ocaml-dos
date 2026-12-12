@@ -29,7 +29,7 @@ let detect_mask = 0xE0
 let fresh () =
   let mem = Bytes.make (1024 * 1024) '\000' in
   let video = Dos_video.create ~mem in
-  Dos_ports.create ~speed:Dos_ports.pc_speed ~mpu401:false ~mem ~video ~sound_blaster:false
+  Dos_ports.create ~speed:Dos_ports.pc_speed ~mpu401:false ~mem ~video ~sound_blaster:None
     ~cmos:(Dos_cmos.create ~clock:(fun () -> invalid_arg "no clock in this test"))
     ~a20:(Dos_a20.create Dos_a20.One_megabyte)
 

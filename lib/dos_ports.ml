@@ -181,7 +181,7 @@ let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
     irq0_at = rise_cycle ~speed pit0 ~tick:0;
     pic = Dos_pic.create ();
     dma = Dos_dma.create ();
-    sb = (if sound_blaster then Some (Dos_sb.create ()) else None);
+    sb = Option.map Dos_sb.create sound_blaster;
     kbc = Dos_kbc.create ~a20 ();
     a20;
     pal = Array.init dac_entries default_vga_pal;
@@ -408,6 +408,7 @@ let palette t = t.pal
 let pic t = t.pic
 let dma t = t.dma
 let sound_blaster t = t.sb
+let has_mpu401 t = Option.is_some t.mpu
 let opl t = t.opl
 
 (* Sound Blaster 2.0 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
@@ -772,6 +773,18 @@ let opl_flag_of_tag = function
   | 2 -> Opl_masked
   | n -> C.fail (Printf.sprintf "OPL flag %d" n)
 
+(* The Sound Blaster's byte: 0 no card, then the model (RFC 0008). 0 and 1
+   are the bytes the "card present" bool wrote before the models, so older
+   format-45 snapshots read the same. *)
+let sb_model_r = C.range 0 1
+
+let sb_model_byte = function None -> 0 | Some Dos_sb.Sb2 -> 1
+
+let sb_of_model_byte = function
+  | 0 -> None
+  | 1 -> Some Dos_sb.Sb2
+  | n -> C.fail (Printf.sprintf "Sound Blaster model %d" n)
+
 let put_opl_at w = function
   | None -> C.put_bool w false
   | Some at -> C.put_bool w true; C.put w ~what:"opl next overflow" cycle at
@@ -799,9 +812,8 @@ let write_state w t =
    | Some at -> C.put_bool w true; put "irq0_at" cycle at);
   Dos_pic.write_state w pic;
   Dos_dma.write_state w dma;
-  (match sb with
-   | None -> C.put_bool w false
-   | Some s -> C.put_bool w true; Dos_sb.write_state w s);
+  C.put_u8 w ~what:"Sound Blaster model" sb_model_r (sb_model_byte (Option.map Dos_sb.model sb));
+  Option.iter (Dos_sb.write_state w) sb;
   Dos_kbc.write_state w kbc;
   (match a20.Dos_a20.board with
    | Dos_a20.Sixteen_megabytes -> C.put_bool w (Dos_a20.enabled a20)
@@ -839,12 +851,12 @@ let read_state r t =
   Dos_pic.read_state r t.pic;
   Dos_dma.read_state r t.dma;
   t.sb <-
-    (if C.get_bool r then begin
-       let s = Dos_sb.create () in
-       Dos_sb.read_state r s;
-       Some s
-     end
-     else None);
+    Option.map
+      (fun model ->
+        let s = Dos_sb.create model in
+        Dos_sb.read_state r s;
+        s)
+      (sb_of_model_byte (C.get_u8 r ~what:"Sound Blaster model" sb_model_r));
   Dos_kbc.read_state r t.kbc ~hz:(cpu_hz t);
   (match t.a20.Dos_a20.board with
    | Dos_a20.Sixteen_megabytes -> Dos_a20.set t.a20 (C.get_bool r)

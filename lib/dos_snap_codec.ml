@@ -34,6 +34,17 @@ let put w ~what r n =
   Buffer.add_bytes w b
 
 let put_bool w b = Buffer.add_char w (if b then '\001' else '\000')
+
+let byte_range r =
+  if not (within byte r.lo && within byte r.hi) then
+    invalid_arg "Dos_snap_codec: a one-byte int's range must lie in 0..255"
+
+let put_u8 w ~what r n =
+  byte_range r;
+  if not (within r n) then
+    raise (Unsaveable (Printf.sprintf "%s = %d is outside %d..%d" what n r.lo r.hi));
+  Buffer.add_char w (Char.chr n)
+
 let put_string w s = put w ~what:"string length" count (String.length s); Buffer.add_string w s
 let put_bytes w b = put_string w (Bytes.unsafe_to_string b)
 
@@ -63,6 +74,12 @@ let get_bool r =
   | '\000' -> false
   | '\001' -> true
   | _ -> fail "invalid snapshot boolean"
+
+let get_u8 r ~what ({ lo; hi } as rng) =
+  byte_range rng;
+  let n = Char.code r.input.[take r 1] in
+  if not (within rng n) then fail (Printf.sprintf "%s = %d is outside %d..%d" what n lo hi);
+  n
 
 let get_string r =
   let n = get r ~what:"string length" { lo = 0; hi = remaining r } in

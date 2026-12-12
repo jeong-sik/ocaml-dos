@@ -43,7 +43,7 @@ let test_ports () =
   checki "F6h is no register" (Dos_opl.register (regs m) 0xF6) 0;
   checki "FFh is no register" (Dos_opl.register (regs m) 0xFF) 0;
   (* the Sound Blaster's alias *)
-  let m = Dos_machine.create ~sound_blaster:true () in
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb2 () in
   opl_write m ~base:0x228 0xB3 0x2A;
   checki "229h writes the same chip" (Dos_opl.register (regs m) 0xB3) 0x2A;
   let m = Dos_machine.create () in

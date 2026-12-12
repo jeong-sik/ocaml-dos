@@ -75,7 +75,7 @@ let board_of_model = function
   | Cpu86.I8086 | Cpu86.I80186 | Cpu86.I80286 -> Dos_a20.One_megabyte
 
 let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = false)
-    ?(sound_blaster = false) () =
+    ?sound_blaster () =
   let board = board_of_model model in
   let a20 = Dos_a20.create board in
   let mem = Bytes.make (Dos_a20.memory_bytes board) '\000' in

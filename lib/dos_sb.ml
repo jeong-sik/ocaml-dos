@@ -210,7 +210,10 @@ type run = { values : int array; start : int; span : int }
 
 type playback = Idle | Playing of block * int (* next byte at this cycle *) | Paused of block
 
+type model = Sb2
+
 type t = {
+  model : model;
   mutable reset : reset;
   mutable answers : int list;          (* oldest first *)
   mutable last_answer : int;
@@ -231,12 +234,19 @@ type t = {
      can turn the time up to it into sound (RFC 0006). *)
 }
 
-let create () =
-  { reset = Running; answers = []; last_answer = ready_byte; pending = No_command;
+let create model =
+  { model; reset = Running; answers = []; last_answer = ready_byte; pending = No_command;
     playback = Idle; timers = []; irq_high = false; time_constant = default_time_constant;
     block_length = default_block; speaker = false; test_register = 0;
     uart = false; dac = { values = [| dac_rest |]; start = 0; span = 0 };
     reference = dac_rest; row = 0; before_output = ignore }
+
+let model t = t.model
+
+(* The card's resources as Creative's install program writes them: port
+   220h (the ports above), IRQ 7 (Dos_pic.Sound_blaster), DMA channel 1
+   (the pull in [advance]), type 3 for the SB 2.0. *)
+let blaster = function Sb2 -> "A220 I7 D1 T3"
 
 let on_output t f = t.before_output <- f
 
@@ -574,7 +584,8 @@ let playback_tag = C.range 0 2
 (* The full pattern fails the build when a field is added, until the
    snapshot carries it. *)
 let write_state w
-    { reset; answers; last_answer; pending; playback; timers; irq_high; time_constant;
+    { model = _ (* Dos_ports writes it ahead of this record *);
+      reset; answers; last_answer; pending; playback; timers; irq_high; time_constant;
       block_length; speaker; test_register; uart;
       dac = _; reference = _; row = _
       (* sound, not machine state: a restored DSP starts at rest, its

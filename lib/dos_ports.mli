@@ -42,7 +42,8 @@ val cga_palette : (int * int * int) array
 (** CGA 16색 — 속성 바이트의 하위 니블이 글자색, 상위 니블이 바탕색. *)
 
 val create :
-  speed:speed -> mpu401:bool -> mem:Bytes.t -> video:Dos_video.t -> sound_blaster:bool ->
+  speed:speed -> mpu401:bool -> mem:Bytes.t -> video:Dos_video.t ->
+  sound_blaster:Dos_sb.model option ->
   cmos:Dos_cmos.t -> a20:Dos_a20.t -> t
 (** [a20] 는 8042(D1h·DDh·DFh)와 포트 92h 가 함께 움직이는 A20 게이트다. 16MB
     보드만 포트 92h 를 받는다(bit 1 이 A20 선, bit 0 의 빠른 리셋은 하지 않는다).
@@ -52,8 +53,9 @@ val create :
     와 같은 값으로 유지하는 데 쓴다. 커서의 진실 원천은 하나여야 한다.
     비디오 어댑터의 포트(시퀀서·그래픽 컨트롤러·속성·CRTC)는 [video] 로
     넘긴다. CRTC 커서 레지스터(0x0A/0x0B/0x0E/0x0F)를 쓰면 어댑터가 받은
-    뒤 BDA 를 맞춘다. [sound_blaster] 이면 220h 에 Sound Blaster 2.0({!Dos_sb})을
-    꽂는다 — DSP 포트를 받고, 228h·229h 를 388h·389h 의 OPL2 로 보낸다. *)
+    뒤 BDA 를 맞춘다. [sound_blaster] 가 [Some model] 이면 220h 에 그 Sound
+    Blaster({!Dos_sb})를 꽂는다 — DSP 포트를 받고, 228h·229h 를 388h·389h 의
+    OPL2 로 보낸다. 스냅숏은 모델을 바이트 하나로 담는다(0 없음, 1 SB 2.0). *)
 
 val bda_page_size : int
 val bda_page_start : int
@@ -99,6 +101,9 @@ val sound_blaster : t -> Dos_sb.t option
 (** 꽂힌 Sound Blaster. 기계가 때가 되면 {!Dos_sb.advance} 를 부르고 IRQ 7 을
     올린다. 22Eh 읽기·리셋·새 전송으로 DSP 가 선을 내리면, CPU 가 아직 안
     받은 PIC 요청은 이 모듈이 거둔다. *)
+
+val has_mpu401 : t -> bool
+(** 330h 에 MPU-401 이 꽂혀 있는지. [BLASTER] 변수의 [P330] 을 정한다. *)
 
 val opl : t -> Dos_opl.t
 (** OPL2 의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도

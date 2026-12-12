@@ -49,9 +49,21 @@
 
 type t
 
-val create : unit -> t
+type model = Sb2
+(** The card (RFC 0008). [Sb2] is the Sound Blaster 2.0 described above;
+    the SB Pro 2 and SB16 come with their own stages. *)
+
+val create : model -> t
 (** Power-on: as after a reset whose AAh was already read (DOSBox's init
     leaves the DSP running with AAh as the last answer). *)
+
+val model : t -> model
+(** The card {!create} made. *)
+
+val blaster : model -> string
+(** The card's resources as the [BLASTER] variable writes them, without
+    the MPU-401 field: [A220 I7 D1 T3] for the SB 2.0 (port, IRQ, DMA
+    channel, type; Creative's install program writes the same). *)
 
 val port_in : t -> int -> int option
 (** A read of 226h, 22Ah, 22Ch or 22Eh; [None] for any other port. *)
