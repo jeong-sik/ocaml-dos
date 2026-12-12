@@ -13,7 +13,7 @@
  (name midi_settings)
  (public_name ocaml-dos.midi_settings)
  (wrapped false)
- (modules midi_parser midi_channel))
+ (modules midi_parser midi_channel midi_mt32_profile midi_mt32_memory))
 
 (library
  (name dosmachine)
@@ -22,5 +22,5 @@
  ; Every module of this directory except cpu86core's and midi_settings',
  ; so a new dos_* module does not edit this file. A new cpu86_* or midi_*
  ; module goes in both lists.
- (modules :standard \ cpu86 cpu86_state cpu86_segment cpu86_fault cpu86_decode cpu86_interrupt cpu86_alu cpu86_bcd cpu86_string cpu86_flow32 cpu86_system cpu86_protected cpu86_exec32 cpu86_exec0f cpu86_exec midi_parser midi_channel)
+ (modules :standard \ cpu86 cpu86_state cpu86_segment cpu86_fault cpu86_decode cpu86_interrupt cpu86_alu cpu86_bcd cpu86_string cpu86_flow32 cpu86_system cpu86_protected cpu86_exec32 cpu86_exec0f cpu86_exec midi_parser midi_channel midi_mt32_profile midi_mt32_memory)
  (libraries cpu86core dos_core_identity midi_settings midi_synth))

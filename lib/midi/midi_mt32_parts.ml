@@ -34,7 +34,7 @@ let sync t =
   Array.iteri (fun p part -> part.controls.volume <- (Mem.patch t.memory ~part:p).level) t.parts
 
 let create rom =
-  let memory = Mem.create rom in
+  let memory = Mem.create (Midi_mt32_rom.profile rom) in
   let t =
     {
       rom;
@@ -164,14 +164,14 @@ let drum_on t ~key ~velocity =
       end
       else key
     in
-    let timbre = Tb.parse (Mem.timbre t.memory (Mem.bank_m + d.drum_timbre)) 0 in
+    let timbre = Tb.parse (Mem.timbre t.memory (Mem.bank_m + d.drum_timbre) ~rom_timbres:(Midi_mt32_rom.timbres t.rom)) 0 in
     play t ~part:rhythm_part ~patch:(Mem.patch t.memory ~part:rhythm_part) ~timbre ~drum:(Some d) ~key ~velocity
   | Some _ | None -> ()
 
 let note_on t ~part ~key ~velocity =
   if part = rhythm_part then drum_on t ~key ~velocity
   else
-    let timbre = Tb.parse (Mem.timbre_temp t.memory ~part) 0 in
+    let timbre = Tb.parse (Mem.timbre_temp t.memory ~part ~rom_timbres:(Midi_mt32_rom.timbres t.rom)) 0 in
     play t ~part ~patch:(Mem.patch t.memory ~part) ~timbre ~drum:None ~key:(shifted t part key) ~velocity
 
 (* Part.cpp:586-604 *)

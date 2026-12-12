@@ -1,6 +1,6 @@
 (* The MT-32's memory. See midi_mt32_memory.mli. *)
 
-module R = Midi_mt32_rom
+module P = Midi_mt32_profile
 
 type change = Timbre_reloaded of int | Assignment_touched of int
 
@@ -14,16 +14,17 @@ type outcome =
 (* Three 7-bit address bytes to a byte offset (Munt MT32EMU_MEMADDR). *)
 let linear a = ((a land 0x7F0000) lsr 2) lor ((a land 0x7F00) lsr 1) lor (a land 0x7F)
 
-let parts = 8
-let rhythm_part = 8
-let part_count = parts + 1
-let patch_temp_size = 16
+let parts = P.parts
+let rhythm_part = parts
+let part_count = P.part_count
+let patch_temp_size = P.patch_max_size
 let patch_size = 8
 let patches = 128
-let key_size = 4
-let system_size = 23
+let key_size = P.key_size
+let system_size = P.system_max_size
 let user_timbres = 64
 let bank_m = 128
+let bank_m_end = bank_m + user_timbres
 
 type kind = Patch_temp | Rhythm_temp | Timbre_temp | Patches | Timbres | System
 type region = { kind : kind; start : int; entry : int; entries : int }
@@ -37,10 +38,10 @@ let timbre_temp_at = linear 0x040000
 let regions =
   [
     { kind = Patch_temp; start = patch_temp_at; entry = patch_temp_size; entries = part_count };
-    { kind = Rhythm_temp; start = rhythm_temp_at; entry = key_size; entries = R.rhythm_keys };
-    { kind = Timbre_temp; start = timbre_temp_at; entry = R.timbre_size; entries = parts };
+    { kind = Rhythm_temp; start = rhythm_temp_at; entry = key_size; entries = P.rhythm_keys };
+    { kind = Timbre_temp; start = timbre_temp_at; entry = P.timbre_size; entries = parts };
     { kind = Patches; start = linear 0x050000; entry = patch_size; entries = patches };
-    { kind = Timbres; start = linear 0x080000; entry = R.padded_timbre; entries = user_timbres };
+    { kind = Timbres; start = linear 0x080000; entry = P.padded_timbre; entries = user_timbres };
     { kind = System; start = linear 0x100000; entry = system_size; entries = 1 };
   ]
 
@@ -83,6 +84,8 @@ let pan_cell = 9
 
 (* The rest of a patch (Structures.h:111-118), a rhythm key
    (Structures.h:143-147) and the system area (Structures.h:160-168) *)
+let group_cell = 0
+let number_cell = 1
 let key_shift_cell = 2
 let fine_tune_cell = 3
 let bender_range_cell = 4
@@ -99,22 +102,29 @@ let pan_max = 14
 let power_tail_cell = 11 (* the second unused byte after pan starts at 127 *)
 let power_tail = 127
 
+(* A timbre temp cell that holds [from_source] has the byte of its
+   part's ROM timbre ([sources]); any other value is the byte itself. *)
+let from_source = -1
+let no_source = -1
+
 type areas = {
   patch_temp : Bytes.t;
   rhythm_temp : Bytes.t;
-  timbre_temp : Bytes.t;
+  timbre_temp : int array;
+  sources : int array;  (* per melodic part: the ROM timbre of its timbre temp, or [no_source] *)
   patches : Bytes.t;
-  timbres : Bytes.t;
+  timbres : Bytes.t;  (* bank M: [user_timbres] padded timbres *)
   system : Bytes.t;
 }
 
-type t = { now : areas; power : areas; rom : R.t; mutable tune : int }
+type t = { now : areas; power : areas; profile : P.t; mutable tuned : bool }
 
-let copy a =
+let copy_areas a =
   {
     patch_temp = Bytes.copy a.patch_temp;
     rhythm_temp = Bytes.copy a.rhythm_temp;
-    timbre_temp = Bytes.copy a.timbre_temp;
+    timbre_temp = Array.copy a.timbre_temp;
+    sources = Array.copy a.sources;
     patches = Bytes.copy a.patches;
     timbres = Bytes.copy a.timbres;
     system = Bytes.copy a.system;
@@ -122,19 +132,36 @@ let copy a =
 
 let blit_areas ~src ~dst =
   let b s d = Bytes.blit s 0 d 0 (Bytes.length s) in
+  let i s d = Array.blit s 0 d 0 (Array.length s) in
   b src.patch_temp dst.patch_temp;
   b src.rhythm_temp dst.rhythm_temp;
-  b src.timbre_temp dst.timbre_temp;
+  i src.timbre_temp dst.timbre_temp;
+  i src.sources dst.sources;
   b src.patches dst.patches;
   b src.timbres dst.timbres;
   b src.system dst.system
 
-(* The ROM limits a patch's timbre group to 3 and number to 63
-   (Midi_mt32_rom checks), and every write is lowered to them. *)
+(* The profile limits a patch's timbre group to 3 and number to 63, and
+   every write is lowered to them, so [timbre] is 0-255. Bank M is kept
+   here; any other bank is the ROM's, which never changes, so the timbre
+   temp names it and takes its bytes when they are read. *)
 let reload a part =
   let p = part * patch_temp_size in
-  let timbre = (Bytes.get_uint8 a.patch_temp p * user_timbres) + Bytes.get_uint8 a.patch_temp (p + 1) in
-  Bytes.blit a.timbres (timbre * R.padded_timbre) a.timbre_temp (part * R.timbre_size) R.timbre_size;
+  let timbre =
+    (Bytes.get_uint8 a.patch_temp (p + group_cell) * user_timbres) + Bytes.get_uint8 a.patch_temp (p + number_cell)
+  in
+  let first = part * P.timbre_size in
+  if timbre >= bank_m && timbre < bank_m_end then begin
+    let from = (timbre - bank_m) * P.padded_timbre in
+    for k = 0 to P.timbre_size - 1 do
+      a.timbre_temp.(first + k) <- Bytes.get_uint8 a.timbres (from + k)
+    done;
+    a.sources.(part) <- no_source
+  end
+  else begin
+    Array.fill a.timbre_temp first P.timbre_size from_source;
+    a.sources.(part) <- timbre
+  end;
   Timbre_reloaded part
 
 (* Part.cpp:206-241 *)
@@ -147,13 +174,13 @@ let program_areas a ~part program =
 
 let program t ~part p = program_areas t.now ~part p
 
-let power_on rom =
+let power_on (profile : P.t) =
   let patch_temp = Bytes.make (part_count * patch_temp_size) '\000' in
   for i = 0 to part_count - 1 do
     let p = i * patch_temp_size in
     Array.iteri (fun c v -> Bytes.set_uint8 patch_temp (p + c) v) power_patch;
     Bytes.set_uint8 patch_temp (p + level_cell) power_level;
-    Bytes.set patch_temp (p + pan_cell) (R.pan rom).[i];
+    Bytes.set patch_temp (p + pan_cell) profile.pan.[i];
     Bytes.set_uint8 patch_temp (p + power_tail_cell) power_tail
   done;
   let patches =
@@ -169,7 +196,7 @@ let power_on rom =
     String.concat ""
       [
         String.init (Array.length power_system_head) (fun i -> Char.chr power_system_head.(i));
-        R.reserve rom;
+        profile.reserve;
         String.init part_count (fun i -> Char.chr (i + 1));
         String.make 1 (Char.chr power_volume);
       ]
@@ -177,32 +204,47 @@ let power_on rom =
   let a =
     {
       patch_temp;
-      rhythm_temp = Bytes.of_string (R.rhythm_setup rom);
-      timbre_temp = Bytes.make (parts * R.timbre_size) '\000';
+      rhythm_temp = Bytes.of_string profile.rhythm_setup;
+      timbre_temp = Array.make (parts * P.timbre_size) from_source;
+      sources = Array.make parts no_source;
       patches;
-      timbres = Bytes.of_string (R.timbres rom);
+      timbres = Bytes.make (user_timbres * P.padded_timbre) '\000';
       system = Bytes.of_string system;
     }
   in
-  String.iteri (fun part c -> ignore (program_areas a ~part (Char.code c))) (R.programs rom);
+  String.iteri (fun part c -> ignore (program_areas a ~part (Char.code c))) profile.programs;
   a
 
-let create rom =
-  let now = power_on rom in
-  { now; power = copy now; rom; tune = 0 }
+let create profile =
+  let now = power_on profile in
+  { now; power = copy_areas now; profile; tuned = false }
+
+let profile t = t.profile
 
 let reset t =
   blit_areas ~src:t.power ~dst:t.now;
-  t.tune <- 0
+  t.tuned <- false
 
-(* Where an area's bytes are kept and its maxima (MemoryRegion.h) *)
-let store t = function
-  | Patch_temp -> (t.now.patch_temp, 0, R.patch_max t.rom)
-  | Rhythm_temp -> (t.now.rhythm_temp, 0, R.rhythm_max t.rom)
-  | Timbre_temp -> (t.now.timbre_temp, 0, R.timbre_max t.rom)
-  | Patches -> (t.now.patches, 0, R.patch_max t.rom)
-  | Timbres -> (t.now.timbres, bank_m * R.padded_timbre, R.timbre_max t.rom)
-  | System -> (t.now.system, 0, R.system_max t.rom)
+(* The largest value of byte [o] of an area (MemoryRegion.h): the
+   maxima repeat every entry of the area *)
+let cell_max t r o =
+  let c = o mod r.entry in
+  let p = t.profile in
+  match r.kind with
+  | Patch_temp | Patches -> Char.code p.patch_max.[c]
+  | Rhythm_temp -> Char.code p.rhythm_max.[c]
+  | Timbre_temp | Timbres -> P.timbre_cell_max p c
+  | System -> Char.code p.system_max.[c]
+
+let set_cell t r o v =
+  let a = t.now in
+  match r.kind with
+  | Patch_temp -> Bytes.set_uint8 a.patch_temp o v
+  | Rhythm_temp -> Bytes.set_uint8 a.rhythm_temp o v
+  | Timbre_temp -> a.timbre_temp.(o) <- v
+  | Patches -> Bytes.set_uint8 a.patches o v
+  | Timbres -> Bytes.set_uint8 a.timbres o v
+  | System -> Bytes.set_uint8 a.system o v
 
 let range lo hi = List.init (max 0 (hi - lo + 1)) (fun i -> lo + i)
 
@@ -219,8 +261,7 @@ let effects t r ~off ~len =
         if i = rhythm_part || (i = first && off mod patch_temp_size > 2) then None else Some (reload t.now i))
       (range first last)
   | System ->
-    if off <= master_tune_cell && master_tune_cell < off + len then
-      t.tune <- ((Bytes.get_uint8 t.now.system master_tune_cell - tune_centre) * tune_step) asr tune_shift;
+    if off <= master_tune_cell && master_tune_cell < off + len then t.tuned <- true;
     (* Munt also resets the part after the last one touched
        (Synth.cpp:1937-1942); the device resets the parts whose
        assignment was touched (Synth.cpp:2044), which this does. *)
@@ -234,12 +275,11 @@ let effects t r ~off ~len =
 (* Store [len] bytes of [data] from [pos] at [a], which lies in [r] with
    [len] bytes of room, and return the changes. *)
 let write_area t r ~a data ~pos ~len =
-  let bytes, base, maxima = store t r.kind in
   let off = a - r.start in
   for i = 0 to len - 1 do
     let o = off + i in
-    let m = Char.code maxima.[o mod r.entry] in
-    if m <> 0 then Bytes.set_uint8 bytes (base + o) (min (Char.code data.[pos + i]) m)
+    let m = cell_max t r o in
+    if m <> 0 then set_cell t r o (min (Char.code data.[pos + i]) m)
   done;
   effects t r ~off ~len
 
@@ -280,7 +320,7 @@ let write t ~device body =
       if device = global_device then at a ([], 0)
       else if a < channel_patch_end then each_part (a + patch_temp_at) ~size:patch_temp_size
       else if a < channel_rhythm_end then at (a - channel_patch_end + rhythm_temp_at) ([], 0)
-      else if a < channel_timbre_end then each_part (a - channel_rhythm_end + timbre_temp_at) ~size:R.timbre_size
+      else if a < channel_timbre_end then each_part (a - channel_rhythm_end + timbre_temp_at) ~size:P.timbre_size
       else ([], len)
     in
     Written { changes = List.rev changes; dropped }
@@ -307,15 +347,31 @@ let sysex t s =
     else write t ~device:(b 1) (String.sub s header (n - header - 1))
   end
 
-let peek t address =
+(* Byte [k] of ROM timbre [timbre] *)
+let rom_byte ~rom_timbres timbre k = Char.code rom_timbres.[(timbre * P.padded_timbre) + k]
+
+let timbre_temp_byte t ~rom_timbres o =
+  let v = t.now.timbre_temp.(o) in
+  if v = from_source then rom_byte ~rom_timbres t.now.sources.(o / P.timbre_size) (o mod P.timbre_size) else v
+
+let peek t ~rom_timbres address =
   let a = linear address in
   match find a with
   | None -> None
   | Some r ->
-    let bytes, base, _ = store t r.kind in
-    Some (Bytes.get_uint8 bytes (base + a - r.start))
+    let o = a - r.start in
+    let n = t.now in
+    Some
+      (match r.kind with
+       | Patch_temp -> Bytes.get_uint8 n.patch_temp o
+       | Rhythm_temp -> Bytes.get_uint8 n.rhythm_temp o
+       | Timbre_temp -> timbre_temp_byte t ~rom_timbres o
+       | Patches -> Bytes.get_uint8 n.patches o
+       | Timbres -> Bytes.get_uint8 n.timbres o
+       | System -> Bytes.get_uint8 n.system o)
 
-let master_tune t = t.tune
+let master_tune t =
+  if t.tuned then ((Bytes.get_uint8 t.now.system master_tune_cell - tune_centre) * tune_step) asr tune_shift else 0
 
 type patch = { key_shift : int; fine_tune : int; bender_range : int; assign_mode : int; level : int; pan : int }
 
@@ -334,13 +390,18 @@ type drum = { drum_timbre : int; drum_level : int; drum_pan : int }
 
 let drum t ~key =
   let i = key - first_drum_key in
-  if i < 0 || i >= R.rhythm_keys then None
+  if i < 0 || i >= P.rhythm_keys then None
   else
     let cell c = Bytes.get_uint8 t.now.rhythm_temp ((i * key_size) + c) in
     Some { drum_timbre = cell drum_timbre_cell; drum_level = cell drum_level_cell; drum_pan = cell drum_pan_cell }
 
-let timbre_temp t ~part = Bytes.sub_string t.now.timbre_temp (part * R.timbre_size) R.timbre_size
-let timbre t n = Bytes.sub_string t.now.timbres (n * R.padded_timbre) R.timbre_size
+let timbre_temp t ~part ~rom_timbres =
+  String.init P.timbre_size (fun k -> Char.chr (timbre_temp_byte t ~rom_timbres ((part * P.timbre_size) + k)))
+
+let timbre t n ~rom_timbres =
+  if n >= bank_m && n < bank_m_end then Bytes.sub_string t.now.timbres ((n - bank_m) * P.padded_timbre) P.timbre_size
+  else String.init P.timbre_size (fun k -> Char.chr (rom_byte ~rom_timbres n k))
+
 let master_volume t = Bytes.get_uint8 t.now.system master_volume_cell
 let reserve t ~part = Bytes.get_uint8 t.now.system (reserve_cell + part)
 

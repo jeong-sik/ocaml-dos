@@ -257,14 +257,17 @@ let test_wide () =
 
 let test_tables t =
   let bytes s = List.init (String.length s) (fun i -> Char.code s.[i]) in
-  checkl "reserve" (bytes (R.reserve t)) B.reserve;
-  checkl "pan" (bytes (R.pan t)) B.pan;
-  checkl "programs" (bytes (R.programs t)) B.programs;
-  checkl "rhythm maxima" (bytes (R.rhythm_max t)) B.rhythm_max;
-  checkl "patch maxima" (bytes (R.patch_max t)) B.patch_max;
-  checkl "system maxima" (bytes (R.system_max t)) B.system_max;
-  checkl "timbre maxima" (bytes (R.timbre_max t)) (Array.to_list padded_max @ List.init 10 (fun _ -> 0));
-  checkl "rhythm setup" (bytes (R.rhythm_setup t)) (List.init (85 * 4) (fun n -> B.key_byte ~key:(n / 4) ~cell:(n mod 4)));
+  let p = R.profile t in
+  checkl "reserve" (bytes p.reserve) B.reserve;
+  checkl "pan" (bytes p.pan) B.pan;
+  checkl "programs" (bytes p.programs) B.programs;
+  checkl "rhythm maxima" (bytes p.rhythm_max) B.rhythm_max;
+  checkl "patch maxima" (bytes p.patch_max) B.patch_max;
+  checkl "system maxima" (bytes p.system_max) B.system_max;
+  checkl "timbre maxima"
+    (List.init R.padded_timbre (Midi_mt32_profile.timbre_cell_max p))
+    (Array.to_list padded_max @ List.init 10 (fun _ -> 0));
+  checkl "rhythm setup" (bytes p.rhythm_setup) (List.init (85 * 4) (fun n -> B.key_byte ~key:(n / 4) ~cell:(n mod 4)));
   checks "name" (R.name t) "test ROM";
   check "model" (R.model t = Mt32)
 
