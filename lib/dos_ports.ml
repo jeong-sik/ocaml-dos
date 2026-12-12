@@ -83,7 +83,8 @@ type audio = {
   (** [lpt] 의 사본. 렌더가 빠짐마다 걷고, 378h·37Ah 에 쓸 때마다 다시 베낀다 *)
   mutable gus_copy : Dos_gus.t option;
   (** [gus] 의 사본({!Dos_gus.listen}). DRAM 은 카드와 같이 쓴다. 렌더가
-      프레임마다 걷고, 3X5 에 쓸 때마다 다시 베낀다 *)
+      프레임마다 걷고, 음성 레지스터·0Eh·4Ch 에 쓸 때마다 다시 베낀다
+      ({!Dos_gus.sound_register}) *)
   mutable gus_level : (int * int) option;
   (** 사본의 지금 레벨. 프레임, 다시 베끼기, DRAM 쓰기가 지운다 *)
 }
@@ -635,9 +636,9 @@ let render_audio t ~until =
         (Dos_audio.sb_level (Dos_lpt_dac.output g), if Dos_lpt_dac.waiting g then next () else max_int)
     in
     (* the GUS's copy walks its frames up to [c]; its level holds until
-       the next frame, or until a DRAM write or a 3X5 write splits the
+       the next frame, or until a DRAM write or a retake splits the
        render. A copy in reset or with its DACs off stays silent until a
-       3X5 write copies the card again, so it is not walked. *)
+       4Ch write copies the card again, so it is not walked. *)
     let gus c =
       match a.gus_copy with
       | None -> (0, 0, max_int)
@@ -858,9 +859,9 @@ let lpt_port_out t p v =
   | Some _ | None -> false
 
 (* 240h-24Fh and 340h-347h: the GUS (RFC 0008). An access first runs the
-   card's events up to now; a 3X5 write, which writes a register, first
-   makes the sound so far, then copies the card again for the listener.
-   Every access may move the IRQ line. *)
+   card's events up to now; a 3X5 write to a voice register, 0Eh or 4Ch
+   first makes the sound so far, then copies the card again for the
+   listener. Every access may move the IRQ line. *)
 let gus_low_ports = 0x10
 let gus_high_offset = 0x100
 let gus_high_ports = 0x08

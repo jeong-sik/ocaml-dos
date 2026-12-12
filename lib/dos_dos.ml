@@ -442,7 +442,8 @@ let environment_bytes ~list ~name =
 
    GUS 를 꽂은 기계는 ULTRASND 와 ULTRADIR 를 더한다. 실기는 GUS 설치
    프로그램이 AUTOEXEC.BAT 에 넣는다. ULTRASND 는 기본 포트, 재생·녹음
-   DMA, GF1·MIDI IRQ 다(SDK). 이 카드는 2XB 래치와 상관없이 DMA 3 과
+   DMA, GF1·MIDI IRQ 다(DOSBox-staging Gus::SetupEnvironment 의 순서. SDK
+   2.10 은 변수 이름만 적는다). 이 카드는 2XB 래치와 상관없이 DMA 3 과
    IRQ 5 에 있다(Dos_ports, Dos_pic.Gus). MIDI 는 GF1 과 IRQ 를 같이 쓴다.
    ULTRADIR 은 드라이버와 음색 파일의 폴더다. 그 폴더는 만들지 않는다. *)
 let comspec_file = "COMMAND.COM"

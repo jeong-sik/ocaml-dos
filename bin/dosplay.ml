@@ -246,8 +246,8 @@ let () =
        "  LPT1(378h)에 DAC 를 꽂는다: covox 는 Covox Speech Thing, disney 는 Disney Sound \
         Source(RFC 0008). --state 로 이어 할 때는 상태 파일의 기계를 쓴다");
       ("--gus", Arg.Set gus,
-       "  240h 에 Gravis UltraSound(IRQ 5, DMA 3)를 꽂고 ULTRASND 를 둔다. 음색 파일은 \
-        C:\\ULTRASND 에 직접 넣는다(RFC 0008). --state 로 이어 할 때는 상태 파일의 기계를 쓴다");
+       "  240h 에 Gravis UltraSound(IRQ 5, DMA 3)를 꽂고 ULTRASND 를 둔다. 음색 파일(*.PAT)은 \
+        C:\\ULTRASND\\MIDI 에 직접 넣는다(RFC 0008). --state 로 이어 할 때는 상태 파일의 기계를 쓴다");
       ("--audio-cmd", Arg.Set_string audio_cmd,
        "CMD  소리(49716Hz 16비트 모노 raw)를 이 프로그램의 표준 입력으로 흘린다. \
         공백으로 나누고 셸을 거치지 않는다. 예: \"ffplay -nodisp -autoexit -f s16le \

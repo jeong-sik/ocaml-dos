@@ -54,8 +54,9 @@ val create :
     [gus] 면(기본 아님) 240h·340h 에 Gravis UltraSound 의 GF1 을 꽂는다
     ({!Dos_gus}, RFC 0008). IRQ 5, DMA 3, 표본 RAM 1MB 다. 프로그램을 실을 때
     루트 환경에 [ULTRASND=240,3,3,5,5] 와 [ULTRADIR=C:\ULTRASND] 를 둔다. 그
-    폴더는 만들지 않는다: 음색 파일([*.PAT])은 운영자가 넣는다. 다른 카드와
-    함께 꽂을 수 있다. *)
+    폴더는 만들지 않는다: 음색 파일([*.PAT])은 운영자가 [C:\ULTRASND\MIDI] 에
+    넣는다(DMX·ULTRAMID 가 [%ULTRADIR%\MIDI] 에서 찾는다). 다른 카드와 함께
+    꽂을 수 있다. *)
 
 (** {1 적재} *)
 

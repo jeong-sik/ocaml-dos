@@ -313,7 +313,7 @@ let guest =
   in
   code ^ String.make (handler_at - 0x100 - String.length code) '\x90' ^ handler
 
-let test_guest_irq () =
+let guest_machine () =
   let m = gus_machine () in
   Dos_machine.load_com m guest;
   let cpu = Dos_machine.cpu_of m in
@@ -327,14 +327,43 @@ let test_guest_irq () =
   reg8 m r_timer1 0x00;
   out m G.timer_control_port timer_command;
   out m G.timer_data_port start_timer1;
+  m
+
+let run_to m until =
+  let cpu = Dos_machine.cpu_of m in
+  while Cpu86.cycles cpu < until do
+    ignore (Dos_machine.step m)
+  done
+
+let save_points = 24
+
+let test_guest_irq () =
+  let m = guest_machine () in
+  let cpu = Dos_machine.cpu_of m in
+  let cs = Cpu86.seg cpu 1 in
+  let start = Cpu86.cycles cpu in
   let first = G.due_at (card m) ~hz:cpu_hz in
   let period = 256 * 80 * cpu_hz / 1_000_000 in
   let until = first + (4 * period) + (period / 2) in
-  while Cpu86.cycles cpu < until do
-    ignore (Dos_machine.step m)
-  done;
+  run_to m until;
   check_int "five expiries, five IRQs taken" (Bytes.get_uint8 m.Dos_state.mem ((cs * 16) + count_at)) 5;
-  check "the handler cleared the last one" (not (G.irq_line (card m)))
+  check "the handler cleared the last one" (not (G.irq_line (card m)));
+  (* saved anywhere on the way (before an expiry, with the line up and
+     the ask waiting, inside the handler), restored, run on: the same
+     machine at the end *)
+  let final = save_exn m in
+  let differ =
+    List.filter
+      (fun i ->
+        let at = start + (i * (until - start) / save_points) in
+        let m = guest_machine () in
+        run_to m at;
+        let r = restore_exn (save_exn m) in
+        run_to r until;
+        save_exn r <> final)
+      (List.init save_points Fun.id)
+  in
+  check_int "saved and restored on the way: the same machine at the end" (List.length differ) 0
 
 (* ---------- sound ---------- *)
 

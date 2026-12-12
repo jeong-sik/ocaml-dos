@@ -258,8 +258,8 @@ let () =
        "  LPT1(378h)에 DAC 를 꽂는다: covox 는 Covox Speech Thing, disney 는 Disney Sound \
         Source(16칸 FIFO, 7kHz)(RFC 0008)");
       ("--gus", Arg.Set gus,
-       "  240h 에 Gravis UltraSound(IRQ 5, DMA 3)를 꽂고 ULTRASND 를 둔다. 음색 파일은 \
-        C:\\ULTRASND 에 직접 넣는다(RFC 0008)");
+       "  240h 에 Gravis UltraSound(IRQ 5, DMA 3)를 꽂고 ULTRASND 를 둔다. 음색 파일(*.PAT)은 \
+        C:\\ULTRASND\\MIDI 에 직접 넣는다(RFC 0008)");
       ("--audio-out", Arg.Set_string audio_out,
        "FILE  소리를 WAV(49716Hz, 16비트, 기본 모노)로 쓴다(RFC 0006)");
       ("--stereo", Arg.Set stereo,

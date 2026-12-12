@@ -130,7 +130,8 @@ val plug_lpt_dac : t -> Dos_lpt_dac.t option -> unit
     다. *)
 
 val gus : t -> Dos_gus.t option
-(** 240h 의 Gravis UltraSound({!Dos_gus}). *)
+(** 240h 의 Gravis UltraSound({!Dos_gus}). 기계 상태라 스냅숏의 끝 기록
+    (태그 3)에 든다. *)
 
 val plug_gus : t -> Dos_gus.t option -> unit
 (** 카드를 꽂거나 뺀다. 꽂으면 240h-24Fh 와 340h-347h 의 접근을 카드에

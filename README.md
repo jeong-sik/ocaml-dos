@@ -306,8 +306,9 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
 - **Gravis UltraSound**(`--gus`, 기본은 뺌, RFC 0008): 240h-24Fh·340h-347h 의
   GF1, IRQ 5, DMA 3, 표본 RAM 1MB. 음성 32개가 켠 음성 수에 따라 617400/n Hz 로
   돈다. 루트 환경에 `ULTRASND=240,3,3,5,5` 와 `ULTRADIR=C:\ULTRASND` 를 둔다.
-  음색 파일(`*.PAT`)은 저장소에 없다. 그 폴더가 필요한 게임은 운영자가 디스크의
-  `ULTRASND` 폴더에 직접 넣는다. 2XB 의 IRQ·DMA 래치와 MIDI 포트는 받지 않는다
+  음색 파일(`*.PAT`)은 저장소에 없다. DMX·ULTRAMID 로 음악을 내는 게임은
+  `%ULTRADIR%\MIDI` 에서 찾으므로, 운영자가 C: 의 `ULTRASND\MIDI` 폴더에 직접
+  넣는다. 2XB 의 IRQ·DMA 래치와 MIDI 포트는 받지 않는다
 - **PIT 채널 2**: 모드 0~5, 카운터 래치, 1·2바이트 접근, BCD. 포트 0x61
   의 bit 0 이 GATE, bit 5 가 OUT 이다. 채널 2 를 모드 0 으로 걸고 bit 5
   를 기다리는 지연 루프가 끝난다. 읽기-되돌림 명령(0x43, bit 7-6 = 11)
