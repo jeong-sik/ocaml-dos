@@ -49,7 +49,8 @@ val create :
     보드만 포트 92h 를 받는다(bit 1 이 A20 선, bit 0 의 빠른 리셋은 하지 않는다).
     1MB 보드는 포트 92h 를 받지 않아 읽으면 FFh 다.
     [speed] 는 CPU 속도다. [mpu401] 이면 330h·331h 를 MPU-401 에 넘긴다(MIDI
-    바이트는 버린다). 포트 70h·71h 는 [cmos] 로 넘긴다. [mem] 은 1MB 게스트 메모리 — CRTC 커서 레지스터를 BDA(0x450/0x451)
+    바이트는 버린다). Tandy·PCjr 의 3음 칩은 없이 시작한다
+    ({!plug_tandy_sound}). 포트 70h·71h 는 [cmos] 로 넘긴다. [mem] 은 1MB 게스트 메모리 — CRTC 커서 레지스터를 BDA(0x450/0x451)
     와 같은 값으로 유지하는 데 쓴다. 커서의 진실 원천은 하나여야 한다.
     비디오 어댑터의 포트(시퀀서·그래픽 컨트롤러·속성·CRTC)는 [video] 로
     넘긴다. CRTC 커서 레지스터(0x0A/0x0B/0x0E/0x0F)를 쓰면 어댑터가 받은
@@ -110,6 +111,20 @@ val sound_blaster : t -> Dos_sb.t option
 val has_mpu401 : t -> bool
 (** 330h 에 MPU-401 이 꽂혀 있는지. [BLASTER] 변수의 [P330] 을 정한다. *)
 
+val tandy_sound : t -> Dos_sn76496.t option
+(** C0h·C1h 의 3음 칩. 기계 상태라 스냅숏의 끝 기록(태그 1)에 든다. *)
+
+val plug_tandy_sound : t -> Dos_sn76496.t option -> unit
+(** 칩을 꽂거나 뺀다. 꽂으면 C0h·C1h 쓰기를 칩({!Dos_sn76496})에 넘긴다.
+    읽기는 받지 않는다. SB16 과 함께 꽂는 것은 부르는 쪽이 막는다(둘 다
+    C0h 를 쓴다). 기계를 만들 때와 스냅숏을 되살릴 때 부른다. 소리를 켠
+    뒤에 부르면 [Invalid_argument] 다(듣는 쪽 사본이 옛 칩에 남는다). *)
+
+val tandy_sound_in_time : t -> cycle:int -> bool
+(** 칩이 포트 쪽 시각과 [cycle](CPU 사이클) 가운데 이른 쪽의 칩 틱을 넘어
+    세지 않았는지. 칩이 없으면 [true]. 넘어 센 칩은 다음 쓰기나 소리를 켤 때
+    [Invalid_argument] 를 낸다. 스냅숏이 저장과 되살리기 때 묻는다. *)
+
 val opl : t -> Dos_opl.t
 (** FM 칩의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도
     쓴다. SB Pro 2 와 SB16 의 OPL3 는 38Bh·221h·223h 로도 쓴다. 38Ah(222h)로 고른
@@ -139,8 +154,8 @@ val speaker_on : t -> bool
 (** {1 Sound (RFC 0006)} *)
 
 val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> unit
-(** Samples the PC speaker, the Sound Blaster's DACs and the FM chip from
-    [cycle] on, [rate] frames a second, [Mono] unless [channels] says
+(** Samples the PC speaker, the Sound Blaster's DACs, the FM chip and the
+    Tandy chip from [cycle] on, [rate] frames a second, [Mono] unless [channels] says
     otherwise ({!Dos_audio.channels}). The port side's own time is not
     touched: a snapshot is the same with sound on or off. A port access
     that changes the speaker, an FM data write, a mixer write and a DSP
@@ -149,7 +164,10 @@ val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> 
     side by its own volume times the master ({!Dos_sb.dac_gains},
     {!Dos_sb.fm_gains}). The FM chip's synthesizer starts from the
     registers as they are, every envelope silent, its sample counter at
-    [cycle]'s chip sample ({!Dos_opl_synth.create}). *)
+    [cycle]'s chip sample ({!Dos_opl_synth.create}). The Tandy chip is
+    heard through a copy pulled to [cycle] and walked tick by tick; a
+    write to C0h or C1h first turns the time before it into samples, then
+    copies the chip again. Its level goes on both sides. *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The frames not taken yet ({!Dos_audio.take}), up to

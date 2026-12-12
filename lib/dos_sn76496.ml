@@ -162,6 +162,8 @@ let write t ~tick v =
     t.noise <- v land low_bits;
     t.lfsr <- lfsr_reset
 
+let silent t = Array.for_all (fun a -> a = off) t.attenuation
+
 let level t =
   let voice v on = if on then levels.(t.attenuation.(v)) else 0 in
   voice 0 t.outputs.(0) + voice 1 t.outputs.(1) + voice 2 t.outputs.(2)

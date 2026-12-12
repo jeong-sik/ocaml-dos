@@ -16,9 +16,14 @@
 
 type t = Dos_state.t
 
+val check_sound_cards :
+  tandy_sound:bool -> sound_blaster:Dos_sb.model option -> (unit, string) result
+(** Whether {!create} takes these cards together: not the Tandy chip with
+    an SB16. *)
+
 val create :
-  ?model:Cpu86.model -> ?speed:Dos_ports.speed -> ?mpu401:bool -> ?sound_blaster:Dos_sb.model ->
-  unit -> t
+  ?model:Cpu86.model -> ?speed:Dos_ports.speed -> ?mpu401:bool -> ?tandy_sound:bool ->
+  ?sound_blaster:Dos_sb.model -> unit -> t
 (** [model] 은 기본이 [I80286] 이다. [I80386] 이면 게스트가 32 비트 레지스터,
     FS·GS, 0Fh 명령을 쓰고, CPU 판별이 386 을 본다. [speed] 를 주지 않으면
     IBM PC 의 4.77MHz 다.
@@ -34,7 +39,13 @@ val create :
     기본으로 꺼 둔다 — 카드를 찾은 게임이
     모델에 없는 전송을 고르면 IRQ 를 기다리다 멈추기 때문이다. 카드를 꽂은
     기계는 프로그램을 실을 때 루트 환경에 [BLASTER] 를 둔다
-    ({!Dos_sb.blaster}, MPU-401 도 꽂았으면 [ P330] 을 붙인다). *)
+    ({!Dos_sb.blaster}, MPU-401 도 꽂았으면 [ P330] 을 붙인다).
+
+    [tandy_sound] 면(기본 아님) C0h·C1h 에 Tandy·PCjr 의 3음 칩 SN76496 을
+    꽂는다({!Dos_sn76496}, RFC 0008). 기계 정체성(F000:FFFE)은 그대로라
+    정체성으로 Tandy 를 찾는 게임은 쓰지 않는다. 설치 프로그램에서 Tandy 소리를
+    고르는 게임만 쓴다. SB16 과 함께 주면 [Invalid_argument] 다 — SB16 의
+    두 번째 DMA 제어기도 C0h 를 쓴다({!check_sound_cards}). *)
 
 (** {1 적재} *)
 
