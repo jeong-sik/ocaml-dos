@@ -132,6 +132,18 @@ let pcm ?(bytes = pcm_bytes) () =
       let s, c = pcm_pair (n / 2) in
       Char.chr (if n mod 2 = 0 then s else c))
 
+(* The bytes that hold word [w], the inverse of the ROM's bit order *)
+let shuffled w =
+  let s = (((w lsr 15) land 1) lsl 7) lor ((w lsr 7) land 0x7F) in
+  let c = ((w land 1) lsl 7) lor (((w lsr 14) land 1) lsl 6) lor ((w lsr 1) land 0x3F) in
+  (s, c)
+
+(* A PCM ROM whose word [i] is [code i] *)
+let pcm_of_codes ?(bytes = pcm_bytes) code =
+  String.init bytes (fun n ->
+      let s, c = shuffled (code (n / 2)) in
+      Char.chr (if n mod 2 = 0 then s else c))
+
 let known_of ?(model = R.Mt32) ?(pcm_model = R.Mt32) ?(map = map) ~control ~pcm () : R.known =
   {
     controls = [ (Midi_sha1.digest control, { R.name = "test ROM"; model; map }) ];
@@ -144,6 +156,13 @@ let the_known = lazy (known_of ~control:(Lazy.force the_control) ~pcm:(Lazy.forc
 
 let rom () =
   match R.load ~known:(Lazy.force the_known) ~control:(Lazy.force the_control) ~pcm:(Lazy.force the_pcm) with
+  | Ok t -> t
+  | Error e -> failwith (R.error_message e)
+
+(* The test control ROM with a PCM ROM of chosen words *)
+let rom_with_codes code =
+  let control = Lazy.force the_control and pcm = pcm_of_codes code in
+  match R.load ~known:(known_of ~control ~pcm ()) ~control ~pcm with
   | Ok t -> t
   | Error e -> failwith (R.error_message e)
 

@@ -79,7 +79,7 @@ let error_message = function
   | Program_outside { part; program } -> Printf.sprintf "part %d starts on program %d; 0-127 expected" (part + 1) program
   | Patch_maximum { cell; value } -> Printf.sprintf "patch maximum %d in cell %d lets a patch name no timbre" value cell
 
-type wave = { address : int; length : int; looped : bool; pitch : int }
+type wave = { address : int; length : int; looped : bool; pitch : int; tune_fixed : bool }
 
 type t = {
   name : string;
@@ -111,6 +111,7 @@ let wave_unit = 0x800 (* words: position step and shortest length *)
 let wave_length_bits = 0x70
 let wave_length_shift = 4
 let wave_loop_bit = 0x80
+let wave_tune_bit = 0x01
 
 (* Timbres (Structures.h:46-104, 153-156) *)
 let common_size = 14
@@ -181,7 +182,13 @@ let waves control map ~words =
       let flags = byte entries (e + 1) in
       let length = wave_unit lsl ((flags land wave_length_bits) lsr wave_length_shift) in
       if address + length > words then raise (Bad (Wave_outside i));
-      { address; length; looped = flags land wave_loop_bit <> 0; pitch = word_le entries (e + 2) })
+      {
+        address;
+        length;
+        looped = flags land wave_loop_bit <> 0;
+        pitch = word_le entries (e + 2);
+        tune_fixed = flags land wave_tune_bit <> 0;
+      })
 
 let padded_max timbre_max =
   let b = Bytes.make padded_timbre '\000' in
