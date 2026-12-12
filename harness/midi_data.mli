@@ -32,7 +32,14 @@ val load : known:Midi_mt32_rom.known -> kind -> dir:string -> (Midi_synth.device
     after it. *)
 
 val of_flags :
-  known:Midi_mt32_rom.known -> kind option -> dir:string -> (Midi_synth.device option, string) result
+  known:Midi_mt32_rom.known ->
+  output_flag:string ->
+  output:string ->
+  kind option ->
+  dir:string ->
+  (Midi_synth.device option, string) result
 (** What [--midi] and [--midi-dir] ask for together: [Ok None] when
-    neither is given ([dir] [""]). Either one alone, or data that does
-    not load, is an [Error] that names the flags. *)
+    neither is given ([dir] [""]). Either one alone, both without the
+    sound output [output_flag] ([output] [""]), or data that does not
+    load, is an [Error] that names the flags. Without the output the
+    data is not read: it would not be heard. *)

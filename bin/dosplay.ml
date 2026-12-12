@@ -289,12 +289,7 @@ let () =
   in
   (* 요청한 음원을 낼 수 없으면 시작하기 전에 멈춘다(RFC 0009) *)
   let midi =
-    (* the data is read only when it will be heard *)
-    if Option.is_some !midi && !audio_cmd = "" then begin
-      prerr_endline "--midi needs --audio-cmd: the module is heard only there";
-      exit 2
-    end;
-    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
+    match Midi_data.of_flags ~known:Midi_mt32_known.roms ~output_flag:"--audio-cmd" ~output:!audio_cmd !midi ~dir:!midi_dir with
     | Ok device -> device
     | Error e ->
       prerr_endline e;

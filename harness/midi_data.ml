@@ -90,11 +90,12 @@ let load ~known kind ~dir =
   let* names = entries dir in
   match kind with Gm -> bank dir names | Mt32 -> roms ~known dir names
 
-let of_flags ~known kind ~dir =
+let of_flags ~known ~output_flag ~output kind ~dir =
   match (kind, dir) with
   | None, "" -> Ok None
   | None, _ -> Error "--midi-dir needs --midi gm|mt32"
   | Some _, "" -> Error "--midi needs --midi-dir DIR"
+  | Some _, _ when output = "" -> Error ("--midi needs " ^ output_flag ^ ": the module is heard only there")
   | Some k, _ -> (
     match load ~known k ~dir with
     | Ok device -> Ok (Some device)
