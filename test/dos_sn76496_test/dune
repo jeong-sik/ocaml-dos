@@ -1,0 +1,3 @@
+(test
+ (name dos_sn76496_test)
+ (libraries dosmachine))
