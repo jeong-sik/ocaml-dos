@@ -84,7 +84,7 @@ let check_sound_cards ~tandy_sound ~sound_blaster =
   | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) | None -> Ok ()
 
 let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = false)
-    ?(tandy_sound = false) ?lpt_dac ?sound_blaster () =
+    ?(tandy_sound = false) ?lpt_dac ?(gus = false) ?sound_blaster () =
   (match check_sound_cards ~tandy_sound ~sound_blaster with
    | Ok () -> ()
    | Error e -> invalid_arg ("Dos_machine.create: " ^ e));
@@ -101,6 +101,7 @@ let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = fals
   let ports = Dos_ports.create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 in
   if tandy_sound then Dos_ports.plug_tandy_sound ports (Some (Dos_sn76496.create ()));
   Dos_ports.plug_lpt_dac ports (Option.map Dos_lpt_dac.create lpt_dac);
+  if gus then Dos_ports.plug_gus ports (Some (Dos_gus.create ()));
   (* EGA/VGA 평면 모드에서는 0xA0000 이 평면 넷을 겹쳐 둔 창이다 —
      그래픽 컨트롤러를 지나야 하고, 읽기는 래치를 채우는 부수효과가
      있다. 나머지 주소는 그대로 배열이다. 주소는 먼저 보드의 마스크를 지난다:

@@ -162,7 +162,7 @@ let () =
   and mouse = ref "" and clock = ref "" and feed = ref "" in
   let scenario = ref [] and digests = ref [] and args = ref "" and cpu_mhz = ref None
   and mpu401 = ref false and sound_blaster = ref false and sb_model = ref Dos_sb.Sb2
-  and tandy_sound = ref false and lpt_dac = ref None
+  and tandy_sound = ref false and lpt_dac = ref None and gus = ref false
   and audio_out = ref "" and stereo = ref false in
   Arg.parse
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지 실행");
@@ -257,6 +257,9 @@ let () =
            fun s -> lpt_dac := List.assoc_opt s Dos_lpt_dac.kind_names ),
        "  LPT1(378h)에 DAC 를 꽂는다: covox 는 Covox Speech Thing, disney 는 Disney Sound \
         Source(16칸 FIFO, 7kHz)(RFC 0008)");
+      ("--gus", Arg.Set gus,
+       "  240h 에 Gravis UltraSound(IRQ 5, DMA 3)를 꽂고 ULTRASND 를 둔다. 음색 파일은 \
+        C:\\ULTRASND 에 직접 넣는다(RFC 0008)");
       ("--audio-out", Arg.Set_string audio_out,
        "FILE  소리를 WAV(49716Hz, 16비트, 기본 모노)로 쓴다(RFC 0006)");
       ("--stereo", Arg.Set stereo,
@@ -284,7 +287,7 @@ let () =
      exit 2);
   let m =
     Dos_machine.create ?model:!cpu ~speed ~mpu401:!mpu401 ~tandy_sound:!tandy_sound ?lpt_dac:!lpt_dac
-      ?sound_blaster ()
+      ~gus:!gus ?sound_blaster ()
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;

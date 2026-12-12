@@ -149,11 +149,11 @@ val run_gus : t -> cycle:int -> unit
     {!start_audio} 에 있다. *)
 
 val pulled_in_time : t -> cycle:int -> bool
-(** 포트에 접근할 때만 당기는 장치(Tandy 칩, Disney 의 FIFO)가 포트 쪽
-    시각과 [cycle](CPU 사이클) 가운데 이른 쪽을 넘어 세지 않았는지. 장치가
-    없으면 [true]. 넘어 센 Tandy 칩은 다음 쓰기나 소리를 켤 때, 넘어 센
-    FIFO 는 다음 37Ah 쓰기나 379h 읽기 때 [Invalid_argument] 를 낸다.
-    스냅숏이 저장과 되살리기 때 묻는다. *)
+(** 당겨서 세는 장치(Tandy 칩, Disney 의 FIFO, GUS)가 포트 쪽 시각과
+    [cycle](CPU 사이클) 가운데 이른 쪽을 넘어 세지 않았는지. 장치가 없으면
+    [true]. 넘어 센 Tandy 칩은 다음 쓰기나 소리를 켤 때, 넘어 센 FIFO 는 다음
+    37Ah 쓰기나 379h 읽기 때 [Invalid_argument] 를 낸다. GUS 는
+    {!Dos_gus.in_time} 으로 본다. 스냅숏이 저장과 되살리기 때 묻는다. *)
 
 val opl : t -> Dos_opl.t
 (** FM 칩의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도

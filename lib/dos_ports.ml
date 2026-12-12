@@ -512,8 +512,12 @@ let pulled_in_time t ~cycle =
     match t.lpt with
     | None -> true
     | Some dac -> Dos_lpt_dac.drained dac <= Dos_lpt_dac.drains_by ~cpu_hz:(cpu_hz t) by
+  and gus_ok =
+    match t.gus with
+    | None -> true
+    | Some g -> Dos_gus.in_time g ~hz:(cpu_hz t) ~cycle:by
   in
-  tandy_ok && lpt_ok
+  tandy_ok && lpt_ok && gus_ok
 let opl t = t.opl
 
 (* Sound Blaster 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
@@ -1136,7 +1140,7 @@ let write_state w t =
         opl_t2_count; opl_t1_at; opl_t2_at; opl_t1_exp; opl_t2_exp; opl; pit2; mpu;
         tandy = _ (* an end record: Dos_snapshot writes it after the mouse *);
         lpt = _ (* likewise *);
-        gus = _ (* not saved yet: RFC 0008 stage 6d writes it as end record tag 3 *);
+        gus = _ (* likewise *);
         gus_line = _ (* the card's line *);
         audio = _ (* an observer, not machine state *) } = t
   in
