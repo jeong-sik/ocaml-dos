@@ -89,7 +89,8 @@ type audio = {
   (** 사본의 지금 레벨. 프레임, 다시 베끼기, DRAM 쓰기가 지운다 *)
   midi : Midi_synth.t;
   (** MPU-401 과 DSP 가 보낸 MIDI 바이트를 듣는 음원(RFC 0009). FM 칩의
-      틱마다 표본을 하나 만든다 *)
+      틱마다 표본을 하나 만든다. 소리를 켤 때 기계의 MIDI 설정 사본에서
+      시작한다 *)
 }
 
 type t = {
@@ -138,6 +139,9 @@ type t = {
   (** 240h 의 Gravis UltraSound. 스냅숏의 끝 기록이 꽂고 뺀다 *)
   mutable gus_line : bool;
   (** GF1 의 IRQ 선이 PIC 에 마지막으로 보인 값. 카드에서 나온다 *)
+  mutable midi_settings : Midi_settings.t option;
+  (** MIDI 바이트가 남긴 설정(RFC 0009 「스냅숏」). 소리를 켜든 끄든 바이트를
+      받는다. 스냅숏의 끝 기록(태그 4)이 꽂고 뺀다 *)
   mutable audio : audio option;
 }
 
@@ -236,6 +240,7 @@ let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
     lpt = None;
     gus = None;
     gus_line = false;
+    midi_settings = None;
     audio = None;
   }
 
@@ -688,14 +693,29 @@ let render_audio t ~until =
 
 let catch_up_audio t = render_audio t ~until:t.now
 
-(* A MIDI byte from 330h or the DSP: the sound up to now first, then the
-   module hears it (RFC 0009). With sound off it ends here. *)
+(* A MIDI byte from 330h or the DSP: the settings take it, then, with
+   sound on, the sound up to now is made and the module hears it
+   (RFC 0009). *)
 let midi_byte t b =
+  Option.iter (fun s -> Midi_settings.byte s b) t.midi_settings;
   match t.audio with
   | None -> ()
   | Some a ->
     catch_up_audio t;
     Midi_synth.byte a.midi b
+
+(* The DSP's MIDI bytes (UART mode, 38h) go where 330h's go. Only
+   settings make them matter: a sounding module starts from them
+   ([start_audio]), and a snapshot reads the card afresh before it plugs
+   them back (its end record). *)
+let hear_dsp_midi t = Option.iter (fun sb -> Dos_sb.on_midi sb (midi_byte t)) t.sb
+
+let midi_settings t = t.midi_settings
+
+let plug_midi t settings =
+  if Option.is_some t.audio then invalid_arg "Dos_ports.plug_midi: sound is on";
+  t.midi_settings <- settings;
+  hear_dsp_midi t
 
 (* 389h·38Bh 로 음색 레지스터를 바꾼 뒤 합성기에 알린다. 쓰기 앞에서 그 사이클까지
    합성해 두는 일([catch_up_audio])은 부르는 쪽이 먼저 한다. *)
@@ -715,6 +735,9 @@ let opl_data_write t v =
    not move them. [cycle] is the host's: [now] is machine state and stays
    as the last step left it. *)
 let start_audio ?(channels = Dos_audio.Mono) ?(midi = Midi_synth.Silent) t ~rate ~cycle =
+  (match (t.midi_settings, Midi_synth.kind midi) with
+   | None, Some _ -> invalid_arg "Dos_ports.start_audio: a MIDI module needs the machine's MIDI settings (plug_midi)"
+   | Some _, Some _ | (None | Some _), None -> ());
   let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
   (* The Tandy chip's copy is pulled to [cycle] by arithmetic; the chip
      itself stays where its last write left it. *)
@@ -734,10 +757,11 @@ let start_audio ?(channels = Dos_audio.Mono) ?(midi = Midi_synth.Silent) t ~rate
       lpt_copy = Option.map lpt t.lpt;
       gus_copy = Option.map (fun g -> Dos_gus.listen g ~hz:(cpu_hz t) ~cycle) t.gus;
       gus_level = None;
-      midi = Midi_synth.create ~rate:Dos_audio.opl2_rate ~tick:(cycle / fm_cycles) midi }
+      midi =
+        Midi_synth.create ~rate:Dos_audio.opl2_rate ~tick:(cycle / fm_cycles)
+          ?settings:(Option.map Midi_settings.copy t.midi_settings) midi }
   in
   t.audio <- Some a;
-  Option.iter (fun sb -> Dos_sb.on_midi sb (midi_byte t)) t.sb;
   (* The GUS's DMA and the DSP's bytes both run by themselves, and each
      makes the sound up to its own cycle before it changes: the GUS's
      events due by a DSP change run first, so neither renders past an
@@ -1164,6 +1188,7 @@ let write_state w t =
         lpt = _ (* likewise *);
         gus = _ (* likewise *);
         gus_line = _ (* the card's line *);
+        midi_settings = _ (* an end record, after the GUS's *);
         audio = _ (* an observer, not machine state *) } = t
   in
   let put what r v = C.put w ~what r v in

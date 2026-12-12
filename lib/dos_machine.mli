@@ -23,15 +23,23 @@ val check_sound_cards :
 
 val create :
   ?model:Cpu86.model -> ?speed:Dos_ports.speed -> ?mpu401:bool -> ?tandy_sound:bool ->
-  ?lpt_dac:Dos_lpt_dac.kind -> ?gus:bool -> ?sound_blaster:Dos_sb.model -> unit -> t
+  ?lpt_dac:Dos_lpt_dac.kind -> ?gus:bool -> ?midi:Midi_settings.kind -> ?sound_blaster:Dos_sb.model ->
+  unit -> t
 (** [model] 은 기본이 [I80286] 이다. [I80386] 이면 게스트가 32 비트 레지스터,
     FS·GS, 0Fh 명령을 쓰고, CPU 판별이 386 을 본다. [speed] 를 주지 않으면
     IBM PC 의 4.77MHz 다.
 
     640KB 기계. [mpu401] 이면(기본 아님) 330h 에 UART 전용 MPU-401 을
-    꽂는다([Dos_mpu401]). MIDI 바이트는 {!start_audio} 에 준 음원이 듣는다.
-    소리를 켜지 않았으면 버린다. 기본으로 꺼 둔다. 카드를 찾은 게임이 intelligent 모드 명령을 쓰면, 이 카드는
-    답하지 않으므로 그 게임은 답을 기다린다.
+    꽂는다([Dos_mpu401]). 카드를 찾은 게임이 intelligent 모드 명령을 쓰면,
+    이 카드는 답하지 않으므로 그 게임은 답을 기다린다.
+
+    [midi] 를 주면(기본 아님) MPU-401 과 DSP 가 보낸 MIDI 바이트가 그
+    장치({!Midi_settings.kind})의 설정을 남긴다(RFC 0009 「스냅숏」). 채널의
+    프로그램·볼륨·벤드, MT-32 의 메모리(SysEx 로 올린 음색 포함)다. 소리를
+    켜든 끄든 같고 스냅숏의 끝 기록(태그 4)에 든다. 소리는 {!start_audio}
+    에 준 음원이 내고, 그 음원은 이 설정에서 시작한다. [midi] 가 없으면
+    MIDI 바이트는 소리를 켰을 때만 음원이 듣고, 기계에는 아무것도 남지
+    않는다.
 
     [sound_blaster] 를 주면(기본 아님) 220h·IRQ 7·DMA 1 에 그 Sound Blaster 를
     꽂는다([Dos_sb.Sb2] 는 SB 2.0, [Dos_sb.Sb_pro2] 는 FM 이 OPL3 인 SB Pro 2,
@@ -299,10 +307,17 @@ val start_audio :
     스냅숏은 표본도 OPL2 합성기의 위상·엔벨로프도 담지 않으므로 되살린 기계는
     다시 불러야 하고, 울리던 음은 다음 키온부터 다시 난다.
 
-    MPU-401 과 DSP 가 보낸 MIDI 바이트는 [midi] 음원이 소리로 바꾼다(RFC 0009,
-    {!Dos_ports.start_audio}). 주지 않으면 {!Midi_synth.Silent} 라 소리가 없다.
-    음원은 전원을 막 켠 상태로 시작한다. 그 전에 나간 바이트(게임이 처음에
-    올린 MT-32 음색)를 모르고, 스냅숏에도 들지 않는다. *)
+    MPU-401 과 DSP 가 보낸 MIDI 바이트는 [midi] 음원이 소리로 바꾼다
+    (RFC 0009, {!Dos_ports.start_audio}). 주지 않으면 {!Midi_synth.Silent}
+    라 소리가 없다. 음원은 기계의 MIDI 설정({!create} 의 [midi]) 사본에서
+    울리는 음 없이 시작한다. 그래서 그 전에 게임이 올린 MT-32 음색과 고른
+    프로그램이 그대로 들린다. 음원의 장치({!Midi_synth.kind})가 설정의
+    장치와 다르거나 기계에 설정이 없으면 [Invalid_argument] 다
+    ({!midi_kind} 로 먼저 묻는다). *)
+
+val midi_kind : t -> Midi_settings.kind option
+(** 기계가 MIDI 설정을 남기는 장치. {!create} 의 [midi], 되살린 기계는
+    스냅숏의 것이다. *)
 
 val take_audio : t -> Bytes.t option
 (** 지금까지 만든 프레임 가운데 아직 가져가지 않은 것. 표본은 16비트

@@ -307,7 +307,8 @@ let () =
      exit 2);
   let m =
     Dos_machine.create ?model:!cpu ~speed ~mpu401:(!mpu401 || Option.is_some midi) ~tandy_sound:!tandy_sound
-      ?lpt_dac:!lpt_dac ~gus:!gus ?sound_blaster ()
+      ?lpt_dac:!lpt_dac ~gus:!gus ?midi:(Option.bind midi Midi_synth.kind)
+      ?sound_blaster ()
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;

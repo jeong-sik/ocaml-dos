@@ -5,4 +5,4 @@
 
 (test
  (name dos_midi_machine_test)
- (libraries dosmachine cpu86core midi_synth))
+ (libraries dosmachine cpu86core midi_settings midi_synth))

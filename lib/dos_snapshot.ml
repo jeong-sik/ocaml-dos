@@ -259,11 +259,18 @@ let check_consistency t =
    tag byte, then its state (RFC 0008). Records come in rising tag order,
    none for a device the machine lacks, so a machine without them writes
    the bytes it wrote before. A tag this core does not know, one seen
-   twice or one out of order is refused. *)
-type device = Tandy_sound | Lpt_dac | Gus
+   twice or one out of order is refused. Tag 4 is the MIDI settings
+   (RFC 0009 「스냅숏」). *)
+type device = Tandy_sound | Lpt_dac | Gus | Midi
 
-let device_code = function Tandy_sound -> 1 | Lpt_dac -> 2 | Gus -> 3
-let device_of_code = function 1 -> Some Tandy_sound | 2 -> Some Lpt_dac | 3 -> Some Gus | _ -> None
+let device_code = function Tandy_sound -> 1 | Lpt_dac -> 2 | Gus -> 3 | Midi -> 4
+
+let device_of_code = function
+  | 1 -> Some Tandy_sound
+  | 2 -> Some Lpt_dac
+  | 3 -> Some Gus
+  | 4 -> Some Midi
+  | _ -> None
 
 let write_device_records w t =
   let record device write = C.put_u8 w ~what:"device record" C.byte (device_code device); write () in
@@ -271,7 +278,9 @@ let write_device_records w t =
     (Dos_ports.tandy_sound t.ports);
   Option.iter (fun dac -> record Lpt_dac (fun () -> Dos_lpt_dac.write_state w dac))
     (Dos_ports.lpt_dac t.ports);
-  Option.iter (fun g -> record Gus (fun () -> Dos_gus.write_state w g)) (Dos_ports.gus t.ports)
+  Option.iter (fun g -> record Gus (fun () -> Dos_gus.write_state w g)) (Dos_ports.gus t.ports);
+  Option.iter (fun s -> record Midi (fun () -> Midi_settings.save (C.midi_sink w) s))
+    (Dos_ports.midi_settings t.ports)
 
 let read_device_records r t =
   let rec next last =
@@ -285,7 +294,8 @@ let read_device_records r t =
          Dos_sn76496.read_state r chip;
          Dos_ports.plug_tandy_sound t.ports (Some chip)
        | Some Lpt_dac -> Dos_ports.plug_lpt_dac t.ports (Some (Dos_lpt_dac.read_state r))
-       | Some Gus -> Dos_ports.plug_gus t.ports (Some (Dos_gus.read_state r)));
+       | Some Gus -> Dos_ports.plug_gus t.ports (Some (Dos_gus.read_state r))
+       | Some Midi -> Dos_ports.plug_midi t.ports (Some (Midi_settings.load (C.midi_source r))));
       next code
     end
   in

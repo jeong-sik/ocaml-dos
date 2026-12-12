@@ -134,6 +134,7 @@ val gus : t -> Dos_gus.t option
     (태그 3)에 든다. *)
 
 val plug_gus : t -> Dos_gus.t option -> unit
+
 (** 카드를 꽂거나 뺀다. 꽂으면 240h-24Fh 와 340h-347h 의 접근을 카드에
     넘긴다. 카드가 받지 않는 포트는 아무도 받지 않는다. 카드의 IRQ 선은
     IRQ 5 다({!Dos_pic.Gus}): 선이 오르면 PIC 에 묻고, 내리면 CPU 가 아직 안
@@ -142,6 +143,18 @@ val plug_gus : t -> Dos_gus.t option -> unit
 val gus_due : t -> int
 (** 카드의 다음 사건(타이머 만료, DMA 슬롯, 음성 표시가 서는 프레임)의
     CPU 사이클. 카드가 없으면 [max_int]. *)
+
+val midi_settings : t -> Midi_settings.t option
+(** What the MIDI bytes of 330h and the DSP left behind (RFC 0009
+    「스냅숏」). Machine state, kept with sound on or off: it goes in the
+    snapshot's end record (tag 4). *)
+
+val plug_midi : t -> Midi_settings.t option -> unit
+(** Gives the machine MIDI settings, or takes them away. From here on
+    every MIDI byte of the MPU-401 and of the DSP (UART mode and 38h,
+    {!Dos_sb.on_midi}) reaches them, sound on or off. Called when the
+    machine is made and when a snapshot is read. [Invalid_argument] once
+    sound is on: the module started from a copy of the old ones. *)
 
 val run_gus : t -> cycle:int -> unit
 (** 카드를 [cycle] 까지 돌리고 IRQ 선을 따른다. 카드가 없으면 아무것도
@@ -222,14 +235,17 @@ val start_audio :
     the card ends the step where it ends with sound off.
 
     The MIDI bytes of the MPU-401 (330h) and of the DSP (UART mode and
-    38h, {!Dos_sb.on_midi}) go to a MIDI module of [midi], {!Midi_synth.Silent}
-    unless given (RFC 0009). Each byte first turns the time before it
-    into samples. The module makes a sample at each of the FM chip's
-    ticks, {!Dos_audio.opl2_rate} a second, on the chip's grid from cycle 0,
-    so the MT-32's own grid does not move with where sound starts. Its
-    left and right go to the two sides at {!Dos_audio.midi_level},
-    outside the SB's mixer. It starts at power-on: it has not heard the
-    bytes sent before [cycle], and a snapshot does not carry it. *)
+    38h, {!Dos_sb.on_midi}) also go to a MIDI module of [midi],
+    {!Midi_synth.Silent} unless given (RFC 0009). Each byte first turns
+    the time before it into samples. The module makes a sample at each of
+    the FM chip's ticks, {!Dos_audio.opl2_rate} a second, on the chip's
+    grid from cycle 0, so the MT-32's own grid does not move with where
+    sound starts. Its left and right go to the two sides at
+    {!Dos_audio.midi_level}, outside the SB's mixer. It starts from a copy
+    of {!midi_settings} with no note sounding, so what the bytes before
+    [cycle] set (an MT-32's timbres, a channel's program) holds. A module
+    of a device ({!Midi_synth.kind}) the settings are not of, or with no
+    settings, is [Invalid_argument]. *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The frames not taken yet ({!Dos_audio.take}), up to

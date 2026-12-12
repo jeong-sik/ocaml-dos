@@ -84,7 +84,7 @@ let check_sound_cards ~tandy_sound ~sound_blaster =
   | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2 | Dos_sb.Sb16) | None -> Ok ()
 
 let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = false)
-    ?(tandy_sound = false) ?lpt_dac ?(gus = false) ?sound_blaster () =
+    ?(tandy_sound = false) ?lpt_dac ?(gus = false) ?midi ?sound_blaster () =
   (match check_sound_cards ~tandy_sound ~sound_blaster with
    | Ok () -> ()
    | Error e -> invalid_arg ("Dos_machine.create: " ^ e));
@@ -102,6 +102,7 @@ let create ?(model = Cpu86.I80286) ?(speed = Dos_ports.pc_speed) ?(mpu401 = fals
   if tandy_sound then Dos_ports.plug_tandy_sound ports (Some (Dos_sn76496.create ()));
   Dos_ports.plug_lpt_dac ports (Option.map Dos_lpt_dac.create lpt_dac);
   if gus then Dos_ports.plug_gus ports (Some (Dos_gus.create ()));
+  Dos_ports.plug_midi ports (Option.map Midi_settings.create midi);
   (* EGA/VGA 평면 모드에서는 0xA0000 이 평면 넷을 겹쳐 둔 창이다 —
      그래픽 컨트롤러를 지나야 하고, 읽기는 래치를 채우는 부수효과가
      있다. 나머지 주소는 그대로 배열이다. 주소는 먼저 보드의 마스크를 지난다:
@@ -589,6 +590,7 @@ let speaker_on t = Dos_ports.speaker_on t.ports
 let start_audio ?channels ?midi t ~rate =
   Dos_ports.start_audio ?channels ?midi t.ports ~rate ~cycle:(Cpu86.cycles t.cpu)
 let take_audio t = Dos_ports.take_audio t.ports ~cycle:(Cpu86.cycles t.cpu)
+let midi_kind t = Option.map Midi_settings.kind (Dos_ports.midi_settings t.ports)
 
 let audio_clipped t = Dos_ports.audio_clipped t.ports
 let video_mode t = Dos_video.mode t.video
