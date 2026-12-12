@@ -1,9 +1,10 @@
 (* RFC 0009 「스냅숏」 in the machine: the MIDI bytes of 330h and of the
    DSP leave settings with sound on or off, a restored card's included,
-   so the snapshot is the same either way, its tag 4 record included. A machine restored from it, or one whose sound comes
-   on late, plays the next note on the MT-32 timbre and program the bytes
-   before set, as a machine that had sound on all along does; one at
-   power-on plays other samples. *)
+   so the snapshot is the same either way, its tag 4 record included,
+   even before an MT-32 has played what it queued. A machine restored
+   from it, or one whose sound comes on late, plays the next note on the
+   MT-32 timbre and program the bytes before set, as a machine that had
+   sound on all along does; one at power-on plays other samples. *)
 
 open Midi_machine_fixture
 
@@ -65,6 +66,15 @@ let test_snapshot () =
   let on, saved = snapshot ~audio:true and off, saved_off = snapshot ~audio:false in
   check "MIDI settings: sound on or off, the same settings" (settings_bytes on = settings_bytes off);
   check "MIDI settings: sound on or off, the same snapshot" (saved = saved_off);
+  (* saved at the last byte: the MT-32 still holds the program change in
+     its queue, the settings have taken it *)
+  let at_once ~audio =
+    let m = machine ~midi:mt32 Mpu in
+    if audio then Dos_ports.start_audio ~midi:mt32 (ports m) ~rate ~cycle:0;
+    run m before;
+    save_exn m
+  in
+  check "saved before the module played the bytes: the same snapshot" (at_once ~audio:true = at_once ~audio:false);
   let back = restore_exn saved in
   check "restored: the MT-32's settings"
     (match Dos_machine.midi_kind back with
