@@ -1,6 +1,6 @@
-(** A Sound Blaster 2.0 DSP (version 2.01) at port 220h: its ports and its
-    timing, without sound. The card plays through DMA channel 1 and asks on
-    IRQ 7. The module stands alone: a caller hands it the DMA controller
+(** A Sound Blaster 2.0 DSP (version 2.01) at port 220h: its ports, its
+    timing, and what its DAC puts out ({!output_at}). The card plays
+    through DMA channel 1 and asks on IRQ 7. The module stands alone: a caller hands it the DMA controller
     and memory, and turns a [true] from {!advance} into an IRQ.
 
     {b Ports.} 226h resets: write 1, then 0, and 20µs later the read data
@@ -21,7 +21,7 @@
     the block's other bytes. 15h plays as 14h, as in DOSBox. A block queued
     behind another takes its own format's byte time from its first byte.
     The DSP takes each byte
-    from the DMA channel when its time comes and drops it (no sound). On a
+    from the DMA channel when its time comes and hands it to the DAC. On a
     masked channel it waits. At the end of each block it raises the IRQ.
     D0h pauses and D4h continues. A 14h during an auto-init block plays
     after that block, which ends the auto-init run.
@@ -43,9 +43,8 @@
     DOSBox resets the auto-init length to 0, 86Box to 8000h bytes (this
     model).
 
-    {b Outside the model.} Sound output (PCM and ADPCM decoding), DMA
-    input (24h), MIDI input, 0E2h, the DREQ bits of the DMA status, and a
-    busy bit that toggles while DMA runs. Those commands still swallow
+    {b Outside the model.} DMA input (24h), MIDI input, 0E2h, the DREQ
+    bits of the DMA status, and a busy bit that toggles while DMA runs. Those commands still swallow
     their parameter bytes so the next command parses. *)
 
 type t
@@ -79,18 +78,38 @@ val advance : t -> hz:int -> now:int -> dma:Dos_dma.t -> mem:Bytes.t -> bool
 
 (** {1 Sound (RFC 0006)} *)
 
-val output : t -> int
-(** What the DSP's DAC puts out now, -128..127: the last 8-bit sample less
+val output_at : t -> int -> int * int
+(** [output_at t c]: what the DSP's DAC puts out at CPU cycle [c],
+    -128..127, and the first cycle after [c] at which that may change by
+    itself ([max_int] when it holds). The value is an 8-bit sample less
     80h, or 0 while the speaker is off (D3h, a reset, power-on; DOSBox
     [init_speaker_state] for an SB Pro and before). The last sample holds
-    after a block ends. ADPCM bytes are not decoded: the value stays. *)
+    after a block ends.
+
+    ADPCM (RFC 0008): a reference byte (the first byte of 75h, 77h, 17h,
+    7Dh, 7Fh, 1Fh) is a sample: it plays as one, sets the decoder's
+    sample and puts its step row at 0. Every other ADPCM byte holds 2
+    (4-bit), 3 (2.6-bit) or 4 (2-bit) codes, which play one after
+    another over the byte's time: code [k] of [n] starts [k * d / n]
+    cycles after the byte's own cycle, where [d] is the byte time in
+    cycles. A code moves the decoder's sample
+    by [((2m + 1) << row) >> 1] for its magnitude [m] (down when its sign
+    bit is set), kept in 0..255; magnitude 0 moves the row down, the top
+    magnitudes (5-7, 3, 1) move it up, within 4, 5 or 6 rows. A reset
+    puts the decoder back at 80h in row 0 and holds the DAC at its value:
+    codes still to come in that byte do not play. Valid for [c] from the
+    last change told through {!on_output}. *)
 
 val on_output : t -> (int -> unit) -> unit
-(** [on_output t f]: [f at] runs just before {!output} may change at CPU
-    cycle [at] — a DMA byte at its own time, a 10h byte, D1h, D3h, a
-    reset. [at] never goes back. The DAC value is sound, not machine
-    state: a snapshot does not carry it and a restored DSP starts at
-    80h. *)
+(** [on_output t f]: [f at] runs just before {!output_at} changes in a
+    way it did not foretell, at CPU cycle [at] — a DMA byte at its own
+    time, a 10h byte, D1h, D3h, a reset. [at] never goes back. The DAC
+    and the ADPCM decoder are sound, not machine state: a snapshot does
+    not carry them. A restored DSP starts at 80h in row 0 and takes the
+    next byte of a restored ADPCM block as codes, so its ADPCM values are
+    off until the next reference byte, which only a new 75h, 77h, 17h,
+    7Dh, 7Fh or 1Fh sends (RFC 0008: the SB 2.0 record keeps today's
+    bytes). *)
 
 (** {1 Snapshot} *)
 

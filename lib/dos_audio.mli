@@ -76,9 +76,10 @@ val sb_step : int
     chip still fit beside it. *)
 
 val sb_level : int -> int
-(** The level of a DAC output of -128..127 ({!Dos_sb.output}). Between two
-    changes the DAC holds, so the source is constant: the DSP tells the
-    caller before each change ({!Dos_sb.on_output}). *)
+(** The level of a DAC output of -128..127 ({!Dos_sb.output_at}). The DSP
+    says where its DAC next changes by itself (the codes of an ADPCM
+    byte) and tells the caller before any other change
+    ({!Dos_sb.on_output}). *)
 
 val fm_shift : int
 (** The OPL2's output ({!Dos_opl_synth.output}) is halved to become a

@@ -56,12 +56,61 @@ let formats = [| Pcm8; Adpcm4; Adpcm26; Adpcm2 |]
 let format_index = function Pcm8 -> 0 | Adpcm4 -> 1 | Adpcm26 -> 2 | Adpcm2 -> 3
 let samples_per_byte = function Pcm8 -> 1 | Adpcm4 -> 2 | Adpcm26 -> 3 | Adpcm2 -> 4
 
+(* ---------- ADPCM (RFC 0008) ---------- *)
+
+(* A code is a sign bit over a magnitude m. In step row [row] the
+   reference moves by ((2m + 1) << row) >> 1, down when the sign is set,
+   and stays within 0..255. A magnitude of 0 moves the row down one (not
+   below 0); one in the code's top range moves it up one (not past the
+   last row). These are the rows of MAME's sblaster.cpp adpcm_decode
+   tables. DOSBox-staging's soundblaster.cpp differs in its last rows:
+   one 2-bit entry (+6 where its own negative twin is -16) and the whole
+   2.6-bit row (5, 15, 25, 35 where the rows before it give 8, 24, 40,
+   56). *)
+type adpcm_code = {
+  sign : int;     (* the sign bit of a code *)
+  rows : int;     (* step rows *)
+  rise : int;     (* magnitudes from this one up move the row up *)
+}
+
+let adpcm4 = { sign = 0x8; rows = 4; rise = 5 }
+let adpcm26 = { sign = 0x4; rows = 5; rise = 3 }
+let adpcm2 = { sign = 0x2; rows = 6; rise = 1 }
+
+let sample_max = 0xFF
+
+(* One code against the reference and row: the new reference and row. *)
+let adpcm_step k ~reference ~row code =
+  let m = code land (k.sign - 1) in
+  let delta = (((2 * m) + 1) lsl row) lsr 1 in
+  let v = if code land k.sign <> 0 then reference - delta else reference + delta in
+  let row =
+    if m = 0 then max 0 (row - 1) else if m >= k.rise then min (k.rows - 1) (row + 1) else row
+  in
+  (max 0 (min sample_max v), row)
+
+(* The codes of one byte, first played first: 4-bit high nibble first;
+   2.6-bit bits 7-5, 4-2, then bits 1-0 as the sign and the high
+   magnitude bit of a third code whose low bit is 0 (DOSBox-staging's
+   decode_adpcm_3bit, FFmpeg's adpcm_sbpro_3; MAME reads bit 0 as the low
+   magnitude bit instead); 2-bit bits 7-6 first. *)
+let adpcm_codes format b =
+  match format with
+  | Adpcm4 -> Some (adpcm4, [| b lsr 4; b land 0xF |])
+  | Adpcm26 -> Some (adpcm26, [| b lsr 5; (b lsr 2) land 0x7; (b land 0x3) lsl 1 |])
+  | Adpcm2 -> Some (adpcm2, [| b lsr 6; (b lsr 4) land 0x3; (b lsr 2) land 0x3; b land 0x3 |])
+  | Pcm8 -> None
+
 (* What a command asks of the DSP once its parameter bytes are in. *)
 type request =
   | Direct_dac of int     (* 10h: one sample straight to the DAC *)
-  | Dma_once of format * int  (* 14h, 74h-77h, 16h, 17h: a block of this many bytes *)
+  | Dma_once of format * int * bool
+  (* 14h, 74h-77h, 16h, 17h: a block of this many bytes; whether its
+     first byte is an ADPCM reference (75h, 77h, 17h) *)
   | High_speed_once       (* 91h: one block of the 48h length *)
-  | Dma_auto of format    (* 1Ch, 90h, 7Dh, 7Fh, 1Fh: blocks of the 48h length *)
+  | Dma_auto of format * bool
+  (* 1Ch, 90h, 7Dh, 7Fh, 1Fh: blocks of the 48h length; the ADPCM forms
+     start with a reference byte *)
   | Midi_uart             (* 34h, 35h: every later byte is MIDI out, until a reset *)
   | Direct_adc            (* 20h *)
   | Time_constant of int  (* 40h *)
@@ -92,15 +141,18 @@ let decode b =
   match b with
   | 0x10 -> Needs_one (fun v -> Direct_dac v)
   (* 15h: DOSBox plays it as 14h ("Wari hack"). *)
-  | 0x14 | 0x15 -> Needs_two (fun lo hi -> Dma_once (Pcm8, length_of lo hi))
-  | 0x74 | 0x75 -> Needs_two (fun lo hi -> Dma_once (Adpcm4, length_of lo hi))
-  | 0x76 | 0x77 -> Needs_two (fun lo hi -> Dma_once (Adpcm26, length_of lo hi))
-  | 0x16 | 0x17 -> Needs_two (fun lo hi -> Dma_once (Adpcm2, length_of lo hi))
+  | 0x14 | 0x15 -> Needs_two (fun lo hi -> Dma_once (Pcm8, length_of lo hi, false))
+  | 0x74 -> Needs_two (fun lo hi -> Dma_once (Adpcm4, length_of lo hi, false))
+  | 0x75 -> Needs_two (fun lo hi -> Dma_once (Adpcm4, length_of lo hi, true))
+  | 0x76 -> Needs_two (fun lo hi -> Dma_once (Adpcm26, length_of lo hi, false))
+  | 0x77 -> Needs_two (fun lo hi -> Dma_once (Adpcm26, length_of lo hi, true))
+  | 0x16 -> Needs_two (fun lo hi -> Dma_once (Adpcm2, length_of lo hi, false))
+  | 0x17 -> Needs_two (fun lo hi -> Dma_once (Adpcm2, length_of lo hi, true))
   | 0x91 -> Ready High_speed_once
-  | 0x1C | 0x90 -> Ready (Dma_auto Pcm8)
-  | 0x7D -> Ready (Dma_auto Adpcm4)
-  | 0x7F -> Ready (Dma_auto Adpcm26)
-  | 0x1F -> Ready (Dma_auto Adpcm2)
+  | 0x1C | 0x90 -> Ready (Dma_auto (Pcm8, false))
+  | 0x7D -> Ready (Dma_auto (Adpcm4, true))
+  | 0x7F -> Ready (Dma_auto (Adpcm26, true))
+  | 0x1F -> Ready (Dma_auto (Adpcm2, true))
   (* 86Box: 34h (poll) and 35h (IRQ) enter UART mode; 36h and 37h, the
      time-stamp forms, do nothing there. *)
   | 0x34 | 0x35 -> Ready Midi_uart
@@ -133,12 +185,28 @@ type pending =
 
 type reset = Running | Held | Releasing of int  (* AAh at this cycle *)
 
+(* A single block queued behind an auto-init block. *)
+type queued = {
+  q_format : format;
+  q_length : int;
+  q_reference : bool;   (* sound only: its first byte is an ADPCM reference *)
+}
+
 type block = {
   left : int;                     (* bytes still to take in this block *)
   format : format;
   auto : bool;                    (* another block follows this one *)
-  queued : (format * int) option; (* a single block waiting behind this one *)
+  queued : queued option;         (* a single block waiting behind this one *)
+  reference : bool;
+  (* sound only: the next byte is an ADPCM reference. The byte's time is
+     the same either way, so a snapshot does not carry it. *)
 }
+
+(* What the DAC plays from cycle [start]: [values] one after another,
+   value k from [start + k * span / n] of [n], the last one holding on. A
+   PCM byte, a 10h byte and an ADPCM reference are one value; an ADPCM
+   byte is its 2-4 decoded codes over the byte's time. *)
+type run = { values : int array; start : int; span : int }
 
 type playback = Idle | Playing of block * int (* next byte at this cycle *) | Paused of block
 
@@ -155,7 +223,9 @@ type t = {
   mutable speaker : bool;
   mutable test_register : int;
   mutable uart : bool;                 (* MIDI UART: 22Ch bytes are MIDI out *)
-  mutable dac : int;                   (* the last 8-bit sample out *)
+  mutable dac : run;                   (* what the DAC plays, 8-bit unsigned *)
+  mutable reference : int;             (* the ADPCM decoder's sample, 0..255 *)
+  mutable row : int;                   (* the ADPCM decoder's step row *)
   mutable before_output : int -> unit;
   (* Told the cycle just before [dac] or [speaker] changes, so a listener
      can turn the time up to it into sound (RFC 0006). *)
@@ -165,15 +235,52 @@ let create () =
   { reset = Running; answers = []; last_answer = ready_byte; pending = No_command;
     playback = Idle; timers = []; irq_high = false; time_constant = default_time_constant;
     block_length = default_block; speaker = false; test_register = 0;
-    uart = false; dac = dac_rest; before_output = ignore }
+    uart = false; dac = { values = [| dac_rest |]; start = 0; span = 0 };
+    reference = dac_rest; row = 0; before_output = ignore }
 
 let on_output t f = t.before_output <- f
 
-let output t = if t.speaker then t.dac - dac_rest else 0
+(* The value [run] plays at cycle [c] and the cycle the next one begins. *)
+let run_at { values; start; span } c =
+  let n = Array.length values in
+  let begins k = start + (k * span / n) in
+  (* the last value begun by [c] *)
+  let rec find k = if k + 1 < n && begins (k + 1) <= c then find (k + 1) else k in
+  let k = find 0 in
+  (values.(k), if k + 1 < n then begins (k + 1) else max_int)
 
-let set_dac t ~at v =
+let output_at t c =
+  if not t.speaker then (0, max_int)
+  else
+    let v, next = run_at t.dac c in
+    (v - dac_rest, next)
+
+let play t ~at ~span values =
   t.before_output at;
-  t.dac <- v
+  t.dac <- { values; start = at; span }
+
+let set_dac t ~at v = play t ~at ~span:0 [| v |]
+
+(* A byte of the playing block at its own cycle [at], over [span] cycles:
+   an 8-bit sample, an ADPCM reference, or ADPCM codes. *)
+let take_byte t ~at ~span format ~reference v =
+  match adpcm_codes format v with
+  | None -> set_dac t ~at v
+  | Some _ when reference ->
+    t.reference <- v;
+    t.row <- 0;
+    set_dac t ~at v
+  | Some (k, codes) ->
+    let values =
+      Array.map
+        (fun code ->
+          let v, row = adpcm_step k ~reference:t.reference ~row:t.row code in
+          t.reference <- v;
+          t.row <- row;
+          v)
+        codes
+    in
+    play t ~at ~span values
 
 let set_speaker t ~at on =
   t.before_output at;
@@ -192,7 +299,9 @@ let answer_alone t b = t.answers <- [ b land 0xFF ]
 let add_timer t at = t.timers <- List.merge compare [ at ] t.timers
 
 (* DOSBox dsp_reset: the DSP stops and forgets; the test register stays.
-   The speaker goes off (DOSBox init_speaker_state, SB Pro and before). *)
+   The speaker goes off (DOSBox init_speaker_state, SB Pro and before).
+   The DAC keeps the value it has now; ADPCM codes still to come in the
+   current byte do not play. *)
 let reset_dsp t ~now =
   t.answers <- [];
   t.pending <- No_command;
@@ -202,34 +311,39 @@ let reset_dsp t ~now =
   t.time_constant <- default_time_constant;
   t.block_length <- default_block;
   set_speaker t ~at:now false;
+  set_dac t ~at:now (fst (run_at t.dac now));
+  t.reference <- dac_rest;
+  t.row <- 0;
   t.uart <- false
 
 (* A new transfer drops an unacknowledged IRQ (DOSBox dsp_do_dma_transfer). *)
-let start_single t ~hz ~now format length =
+let start_single t ~hz ~now format length ~reference =
   t.irq_high <- false;
-  let queued = Some (format, length) in
+  let queued = Some { q_format = format; q_length = length; q_reference = reference } in
   match t.playback with
   | Playing (({ auto = true; _ } as b), next) ->
     t.playback <- Playing ({ b with auto = false; queued }, next)
   | Paused ({ auto = true; _ } as b) -> t.playback <- Paused { b with auto = false; queued }
   | Idle | Playing ({ auto = false; _ }, _) | Paused { auto = false; _ } ->
     t.playback <-
-      Playing ({ left = length; format; auto = false; queued = None }, now + byte_cycles t ~hz format)
+      Playing
+        ( { left = length; format; auto = false; queued = None; reference },
+          now + byte_cycles t ~hz format )
 
-let start_auto t ~hz ~now format =
+let start_auto t ~hz ~now format ~reference =
   t.irq_high <- false;
   t.playback <-
     Playing
-      ( { left = t.block_length; format; auto = true; queued = None },
+      ( { left = t.block_length; format; auto = true; queued = None; reference },
         now + byte_cycles t ~hz format )
 
 let run t ~hz ~now req =
   match req with
   | Direct_dac v -> set_dac t ~at:now v
   | Unmodelled -> ()
-  | Dma_once (format, length) -> start_single t ~hz ~now format length
-  | High_speed_once -> start_single t ~hz ~now Pcm8 t.block_length
-  | Dma_auto format -> start_auto t ~hz ~now format
+  | Dma_once (format, length, reference) -> start_single t ~hz ~now format length ~reference
+  | High_speed_once -> start_single t ~hz ~now Pcm8 t.block_length ~reference:false
+  | Dma_auto (format, reference) -> start_auto t ~hz ~now format ~reference
   | Midi_uart -> t.uart <- true
   | Direct_adc -> answer t adc_silence
   | Time_constant tc -> t.time_constant <- tc
@@ -324,8 +438,10 @@ let due_at t =
    auto-init block, or nothing. *)
 let next_block t b =
   match b.queued, b.auto with
-  | Some (format, length), _ -> Some { left = length; format; auto = false; queued = None }
-  | None, true -> Some { b with left = t.block_length }
+  | Some { q_format; q_length; q_reference }, _ ->
+    Some
+      { left = q_length; format = q_format; auto = false; queued = None; reference = q_reference }
+  | None, true -> Some { b with left = t.block_length; reference = false }
   | None, false -> None
 
 let advance t ~hz ~now ~dma ~mem =
@@ -353,17 +469,16 @@ let advance t ~hz ~now ~dma ~mem =
             byte goes the moment it does, not in a burst for the wait. *)
          t.playback <- Playing (b, now)
        | (Dos_dma.Byte _ | Dos_dma.No_data _) as pulled ->
-         (* An 8-bit sample goes to the DAC at its own time. ADPCM is not
-            decoded yet: the DAC keeps its value. *)
+         (* The byte goes to the DAC at its own time: an 8-bit sample at
+            once, ADPCM codes one after another over the byte's time. *)
+         let span = byte_cycles t ~hz b.format in
          (match pulled with
           | Dos_dma.Byte { value; _ } ->
-            (match b.format with
-             | Pcm8 -> set_dac t ~at:next value
-             | Adpcm4 | Adpcm26 | Adpcm2 -> ())
+            take_byte t ~at:next ~span b.format ~reference:b.reference value
           | Dos_dma.No_data _ | Dos_dma.Masked -> ());
          (* The next byte's time is its own block's byte time. *)
          let left = b.left - 1 in
-         if left > 0 then t.playback <- Playing ({ b with left }, next + byte_cycles t ~hz b.format)
+         if left > 0 then t.playback <- Playing ({ b with left; reference = false }, next + span)
          else begin
            raise_irq ();
            t.playback <-
@@ -386,13 +501,18 @@ let format_r = C.range 0 (Array.length formats - 1)
 let put_format w f = C.put w ~what:"SB format" format_r (format_index f)
 let get_format r = formats.(C.get r ~what:"SB format" format_r)
 
-let put_block w { left; format; auto; queued } =
+(* Whether a byte is an ADPCM reference is sound, not machine state: a
+   restored block takes its next byte as codes. *)
+let put_block w { left; format; auto; queued; reference = _ } =
   C.put w ~what:"SB block left" block_r left;
   put_format w format;
   C.put_bool w auto;
   match queued with
   | None -> C.put_bool w false
-  | Some (f, n) -> C.put_bool w true; put_format w f; C.put w ~what:"SB queued block" block_r n
+  | Some { q_format; q_length; q_reference = _ } ->
+    C.put_bool w true;
+    put_format w q_format;
+    C.put w ~what:"SB queued block" block_r q_length
 
 let get_block r =
   let left = C.get r ~what:"SB block left" block_r in
@@ -400,12 +520,12 @@ let get_block r =
   let auto = C.get_bool r in
   let queued =
     if C.get_bool r then begin
-      let f = get_format r in
-      Some (f, C.get r ~what:"SB queued block" block_r)
+      let q_format = get_format r in
+      Some { q_format; q_length = C.get r ~what:"SB queued block" block_r; q_reference = false }
     end
     else None
   in
-  { left; format; auto; queued }
+  { left; format; auto; queued; reference = false }
 
 let put_list w ~what r l =
   C.put w ~what:(what ^ " count") C.count (List.length l);
@@ -456,7 +576,9 @@ let playback_tag = C.range 0 2
 let write_state w
     { reset; answers; last_answer; pending; playback; timers; irq_high; time_constant;
       block_length; speaker; test_register; uart;
-      dac = _ (* sound, not machine state: a restored DSP starts at rest *);
+      dac = _; reference = _; row = _
+      (* sound, not machine state: a restored DSP starts at rest, its
+         ADPCM decoder at 80h in the first row *);
       before_output = _ } =
   (match reset with
    | Running -> C.put w ~what:"SB reset" reset_tag 0

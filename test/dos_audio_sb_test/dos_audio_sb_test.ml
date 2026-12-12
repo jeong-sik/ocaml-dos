@@ -53,8 +53,8 @@ let time_constant = 256 - 100   (* 100 us a byte *)
 
 (* DMA channel 1: single, memory to device, the ramp at 1000:0200. Then
    14h with the block length. *)
-let dma ?(command = 0x14) ~speaker () =
-  let len = List.length ramp - 1 in
+let dma ?(command = 0x14) ?(data = ramp) ~speaker () =
+  let len = List.length data - 1 in
   let code =
     out_al 0x0A 0x05                              (* mask channel 1 *)
     ^ out_al 0x0C 0x00                            (* flip-flop *)
@@ -70,7 +70,7 @@ let dma ?(command = 0x14) ~speaker () =
     ^ wait 2000 ^ quit
   in
   code ^ String.make (buffer_at - 0x100 - String.length code) '\x90'
-  ^ String.concat "" (List.map byte ramp)
+  ^ String.concat "" (List.map byte data)
 
 let play ?(every = 0) code =
   let m = Dos_machine.create ~sound_blaster:true () in
@@ -127,9 +127,29 @@ let test_dma () =
     (List.filter (( <> ) last) ramp);
   checki "dma: the last byte holds after the block" s.(Array.length s - 1) (level last);
   let _, s = play (dma ~speaker:false ()) in
-  check "dma, speaker off: silence" (Array.for_all (( = ) 0) s);
-  let _, s = play (dma ~command:0x74 ~speaker:true ()) in
-  check "ADPCM is not decoded: the DAC stays at rest" (Array.for_all (( = ) 0) s)
+  check "dma, speaker off: silence" (Array.for_all (( = ) 0) s)
+
+(* RFC 0008: a 2.6-bit block with its reference (77h). Worked by hand: the
+   reference 40h, then three codes a byte, each one sample time (100 us,
+   4.97 samples) long. *)
+let adpcm = dma ~command:0x77 ~data:[ 0x40; 0x6D; 0xF3; 0x6C ] ~speaker:true ()
+let adpcm_values = [ 64; 67; 74; 84; 70; 66; 56; 70; 98; 106 ]
+
+let test_adpcm () =
+  let m, s = play adpcm in
+  check "adpcm: ends" (Dos_machine.exited m);
+  let levels = List.map level adpcm_values in
+  let got = plateaus s ~levels in
+  check
+    (Printf.sprintf "adpcm: the reference and every code in order (%s)"
+       (String.concat " " (List.map string_of_int got)))
+    (got = levels);
+  List.iter
+    (fun v ->
+      let n = Array.fold_left (fun k x -> if x = level v then k + 1 else k) 0 s in
+      check (Printf.sprintf "adpcm: %d holds at least 3 samples (%d)" v n) (n >= 3))
+    adpcm_values;
+  checki "adpcm: the last code holds after the block" s.(Array.length s - 1) (level 106)
 
 (* Each byte takes over at its own cycle. In the sample where level a
    gives way to b at cycle x, the value is (a(x - s0) + b(s1 - x)) / L:
@@ -175,11 +195,12 @@ let test_split () =
       let _, some = play ~every:333 code in
       check (name ^ ": once = every step") (once = eager);
       check (name ^ ": once = every 333 steps") (once = some))
-    [ ("direct", direct); ("dma", dma ~speaker:true ()) ]
+    [ ("direct", direct); ("dma", dma ~speaker:true ()); ("adpcm", adpcm) ]
 
 let () =
   test_direct ();
   test_dma ();
+  test_adpcm ();
   test_byte_times ();
   test_split ();
   if !failed > 0 then begin

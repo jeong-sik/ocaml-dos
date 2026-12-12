@@ -539,12 +539,11 @@ dune exec --root . bin/dosboot.exe -- --com KOEI.COM --mount ... --steps 0 \
 `--sound-blaster` 는 카드를 꽂는다 — 게임 설정에서 Sound Blaster
 (220h, IRQ 7, DMA 1)를 고를 때 쓴다.
 
-`--audio-out FILE` 은 PC 스피커, Sound Blaster 8비트 DAC, OPL2(AdLib) 소리를
+`--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib) 소리를
 WAV(49716Hz, 16비트 모노)로 쓴다(RFC 0006). 표본 하나는 그 구간 CPU
 사이클의 평균값이라 같은 입력이면 같은 파일이 나온다. OPL2 칩은
 49715.92Hz 로 돌아서, WAV 표본 하나가 이웃한 칩 표본 둘을 섞는다. 소리를 켜도 기계가
-가는 길은 같다. 끝에 표본 수와 16비트를 넘어 자른 수를 찍는다. SB ADPCM 은
-아직 소리가 없다.
+가는 길은 같다. 끝에 표본 수와 16비트를 넘어 자른 수를 찍는다.
 
 ```
 audio /tmp/tone.wav: 20491 samples, clipped 0
@@ -753,10 +752,12 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
   않는다. 0xA0000 창의 주인은 모드가 정한다 — BIOS 로 모드를 세운
   프로그램은 이 둘이 늘 일치한다.
 - 8087 코프로세서가 없다.
-- 소리는 PC 스피커, Sound Blaster 8비트 PCM(직접 DAC 10h, DMA), OPL2 만
-  낸다(`dosboot --audio-out`, `dosplay --audio-cmd`). SB ADPCM 은 해독하지
-  않고, OPL2 의 CSM 모드는 없다. DAC 값과 OPL2 합성기 상태는 스냅숏에 들지
-  않는다. 되살린 DSP 는 80h(쉼)에서 시작하고, 울리던 OPL2 음은 다음
+- 소리는 PC 스피커, Sound Blaster 8비트 PCM(직접 DAC 10h, DMA)과 ADPCM
+  2·2.6·4비트(RFC 0008), OPL2 만 낸다(`dosboot --audio-out`, `dosplay
+  --audio-cmd`). OPL2 의 CSM 모드는 없다. DAC 값, ADPCM 해독 상태, OPL2
+  합성기 상태는 스냅숏에 들지 않는다. 되살린 DSP 는 80h(쉼)에서 시작한다.
+  되살린 ADPCM 흐름은 다음 참조 바이트까지 값이 어긋난다. 참조 바이트는
+  새 전송 명령(75h·77h·17h·7Dh·7Fh·1Fh)만 보낸다. 울리던 OPL2 음은 다음
   키온부터 난다. 리듬 모드의 하이햇·스네어·심벌은 하이햇과 심벌 연산자가
   다시 키온된 뒤부터 곧은 실행과 같은 표본을 낸다.
 
@@ -770,7 +771,7 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_ports` | 하드웨어 포트 — PIT, DAC, 스피커. PIC·DMA·키보드 포트는 아래 셋에 넘긴다 |
 | `Dos_pic` | 8259 인터럽트 컨트롤러 두 개(AT 캐스케이드) — 어느 IRQ 를 언제 넣는가 |
 | `Dos_dma` | 8237 DMA 컨트롤러 — 장치가 메모리의 어느 바이트를 언제 가져가는가 |
-| `Dos_sb` | Sound Blaster 2.0 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, IRQ, 8비트 DAC 값(ADPCM 해독 없음) |
+| `Dos_sb` | Sound Blaster 2.0 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, IRQ, DAC 값(8비트 표본, ADPCM 해독) |
 | `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, PC 스피커·SB DAC·OPL2 원천, WAV 머리. 포트 42h·43h·61h·389h 접근과 DSP 출력 변화 앞에서 그때까지를 표본으로 만든다 |
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5) — 레지스터로 연산자 18개·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |

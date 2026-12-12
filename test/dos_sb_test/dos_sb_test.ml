@@ -549,6 +549,132 @@ let test_adpcm_snapshot () =
   cmd copy [ 0xE1 ];
   check_answers "restored UART mode" copy []
 
+(* The codes of the next [count] bytes of a block already playing. *)
+let decoded_more r ~per_byte count =
+  let dt = us ((256 - tc) * per_byte) in
+  List.concat_map
+    (fun _ ->
+      let at = r.now + dt in
+      ignore (advance_to r at);
+      ignore (inp r status_port);
+      List.init per_byte (fun k -> fst (Dos_sb.output_at r.sb (at + (k * dt / per_byte))) + 0x80))
+    (List.init count Fun.id)
+
+(* ADPCM decoding (RFC 0008). The expected values are worked by hand from
+   the RFC's rule: a code of sign s and magnitude m in row r moves the
+   sample by ((2m + 1) << r) >> 1, kept in 0..255; m = 0 moves the row
+   down, the top magnitudes move it up. Each byte plays its codes one
+   after another over its time; a reference byte plays as itself. *)
+let data_at = 0x10000
+
+(* Plays [bytes] with [code] and returns the DAC value (0..255) of every
+   code in order, checking that code k of n starts k * dt / n cycles into
+   its byte and holds until the next one. *)
+let decoded ?(speaker = true) ?(auto = false) ?(r = rig ()) ~code ~per_byte bytes =
+  let n = List.length bytes in
+  List.iteri (fun i b -> Bytes.set_uint8 r.mem (data_at + i) b) bytes;
+  if auto then setup_dma ~mode:0x59 r n else setup_dma r n;
+  set_rate r;
+  if speaker then cmd r [ 0xD1 ];
+  if auto then cmd r [ 0x48; (n - 1) land 0xFF; (n - 1) lsr 8; code ]
+  else cmd r [ code; (n - 1) land 0xFF; (n - 1) lsr 8 ];
+  let dt = us ((256 - tc) * per_byte) in
+  List.concat_map
+    (fun _ ->
+      let at = r.now + dt in
+      ignore (advance_to r at);
+      ignore (inp r status_port);
+      let first, _ = Dos_sb.output_at r.sb at in
+      (* a reference byte is one value; a code byte is [per_byte] *)
+      let rec codes k acc =
+        let c = at + (k * dt / per_byte) in
+        let v, next = Dos_sb.output_at r.sb c in
+        let more = k + 1 < per_byte && next <> max_int in
+        if more then
+          check_int (Printf.sprintf "%02Xh: code %d ends where code %d begins" code k (k + 1))
+            next (at + ((k + 1) * dt / per_byte));
+        if more then codes (k + 1) ((v + 0x80) :: acc) else List.rev ((v + 0x80) :: acc)
+      in
+      if per_byte = 1 then [ first + 0x80 ] else codes 0 [])
+    bytes
+
+let check_list name got want =
+  if got <> want then begin
+    incr failed;
+    Printf.eprintf "FAIL %s: got [%s] want [%s]\n%!" name
+      (String.concat " " (List.map string_of_int got))
+      (String.concat " " (List.map string_of_int want))
+  end
+
+let test_adpcm_decode () =
+  (* 4-bit: 80h is the reference; 77h climbs two rows, 7Fh climbs and
+     falls at the top row, 08h (two zero magnitudes) steps down twice,
+     77h 77h reach 255 and stay there, 11h holds at 255, FFh falls. *)
+  let r = rig () in
+  check_list "75h: reference, then codes"
+    (decoded ~r ~code:0x75 ~per_byte:2 [ 0x80; 0x77; 0x7F; 0x08; 0x77; 0x77; 0x11; 0xFF ])
+    [ 128; 135; 150; 180; 120; 124; 122; 137; 167; 227; 255; 255; 255; 195; 135 ];
+  (* 74h has no reference: it goes on from 135 in row 3 *)
+  check_list "74h: goes on from the last block"
+    (decoded ~r ~code:0x74 ~per_byte:2 [ 0x00 ]) [ 139; 141 ];
+  (* a reference puts the row back at 0: 70h then moves by 7 and 1, not
+     by the 60 and 4 of row 3 *)
+  check_list "75h: the reference resets the row"
+    (decoded ~r ~code:0x75 ~per_byte:2 [ 0x80; 0x70 ]) [ 128; 135; 136 ];
+  (* below 0 the sample stays at 0 *)
+  check_list "75h: kept at 0"
+    (decoded ~r ~code:0x75 ~per_byte:2 [ 0x05; 0xFF ]) [ 5; 0; 0 ];
+  (* a reset puts the decoder back at 80h in row 0 *)
+  out r reset_port 1;
+  out r reset_port 0;
+  ignore (advance_to r (r.now + us 20));
+  ignore (read_answers r);
+  check_list "74h after a reset: from 80h, row 0"
+    (decoded ~r ~code:0x74 ~per_byte:2 [ 0x70 ]) [ 135; 136 ];
+  (* 2.6-bit: the third code of a byte is bits 1-0 as sign and high
+     magnitude bit, the low bit 0 (01b plays as 010b, +10 in row 2); 6Ch
+     climbs to the fifth row, where magnitude 0 moves by 8 *)
+  check_list "77h: three codes a byte"
+    (decoded ~code:0x77 ~per_byte:3 [ 0x40; 0x6D; 0xF3; 0x6C ])
+    [ 64; 67; 74; 84; 70; 66; 56; 70; 98; 106 ];
+  (* 2-bit: six rows, the last moving by 16 and 48 *)
+  check_list "17h: four codes a byte"
+    (decoded ~code:0x17 ~per_byte:4 [ 0xF0; 0x55; 0x55; 0xE3 ])
+    [ 240; 241; 244; 250; 255; 255; 255; 255; 255; 207; 191; 199; 187 ];
+  (* the speaker off: silence that holds (one 0 a byte, 80h here), and
+     the decoder still runs *)
+  let r = rig () in
+  check_list "75h, speaker off: silent"
+    (decoded ~speaker:false ~r ~code:0x75 ~per_byte:2 [ 0x80; 0x77 ]) [ 128; 128 ];
+  cmd r [ 0xD1 ];
+  check_list "the decoder ran while the speaker was off"
+    (decoded ~r ~code:0x74 ~per_byte:2 [ 0x77 ]) [ 180; 240 ]
+
+(* A reset in the middle of a byte holds the DAC: the codes still to
+   come in that byte do not play after the speaker is back on. *)
+let test_adpcm_reset_holds () =
+  let r = rig () in
+  check_list "17h: two bytes"
+    (decoded ~r ~code:0x17 ~per_byte:4 [ 0xF0; 0x55 ]) [ 240; 241; 244; 250; 255 ];
+  let dt = us ((256 - tc) * 4) in
+  r.now <- r.now + (dt / 4) + 1;
+  out r reset_port 1;
+  out r reset_port 0;
+  ignore (advance_to r (r.now + us 20));
+  ignore (read_answers r);
+  cmd r [ 0xD1 ];
+  check_int "the DAC holds the code playing at the reset"
+    (fst (Dos_sb.output_at r.sb (r.now + dt)) + 0x80) 244
+
+(* 7Dh: only the first block starts with a reference; the auto-init
+   blocks after it take their first byte as codes. *)
+let test_adpcm_auto_reference () =
+  let r = rig () in
+  let got = decoded ~auto:true ~r ~code:0x7D ~per_byte:2 [ 0x80; 0x77 ] in
+  check_list "7Dh: the first block's reference" got [ 128; 135; 150 ];
+  let again = decoded_more r ~per_byte:2 2 in
+  check_list "7Dh: the next block's first byte is codes" again [ 148; 149; 156; 171 ]
+
 let test_adpcm_pause_and_queue () =
   let r = rig () in
   setup_dma r 4;
@@ -584,6 +710,9 @@ let () =
   test_midi_uart ();
   test_adpcm_snapshot ();
   test_adpcm_pause_and_queue ();
+  test_adpcm_decode ();
+  test_adpcm_auto_reference ();
+  test_adpcm_reset_holds ();
   test_machine_without_card ();
   test_machine_rate ();
   test_machine_card_ports ();
