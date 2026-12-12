@@ -33,13 +33,14 @@ type line =
   | Timer  (** IRQ0, the PIT channel 0 *)
   | Keyboard  (** IRQ1 *)
   | Rtc  (** IRQ8, the RTC's interrupt output (slave input 0) *)
+  | Gus  (** IRQ5, the GUS's GF1 ([ULTRASND=240,3,3,5,5]) *)
   | Sound_blaster  (** IRQ7, the card's DOSBox default ([irq=7]) *)
 
 type controller = Master | Slave
 
 val vector : line -> int
-(** 08h for [Timer], 09h for [Keyboard], 70h for [Rtc], 0Fh for
-    [Sound_blaster]. *)
+(** 08h for [Timer], 09h for [Keyboard], 70h for [Rtc], 0Dh for [Gus],
+    0Fh for [Sound_blaster]. *)
 
 val create : unit -> t
 (** Nothing asked, nothing in service, nothing masked. *)

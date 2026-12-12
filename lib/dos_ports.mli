@@ -129,6 +129,20 @@ val plug_lpt_dac : t -> Dos_lpt_dac.t option -> unit
     스냅숏을 되살릴 때 부른다. 소리를 켠 뒤에 부르면 [Invalid_argument]
     다. *)
 
+val gus : t -> Dos_gus.t option
+(** 240h 의 Gravis UltraSound({!Dos_gus}). *)
+
+val plug_gus : t -> Dos_gus.t option -> unit
+(** 카드를 꽂거나 뺀다. 꽂으면 240h-24Fh 와 340h-347h 의 접근을 카드에
+    넘긴다. 카드가 받지 않는 포트는 아무도 받지 않는다. 카드의 IRQ 선은
+    IRQ 5 다({!Dos_pic.Gus}): 선이 오르면 PIC 에 묻고, 내리면 CPU 가 아직 안
+    받은 요청을 거둔다. 소리를 켠 뒤에 부르면 [Invalid_argument] 다. *)
+
+val run_gus : t -> cycle:int -> unit
+(** 카드의 사건(타이머 만료, DMA 슬롯, 음성 표시가 서는 프레임)이
+    [cycle] 까지 왔으면 [cycle] 까지 돌리고 IRQ 선을 따른다. 기계가 명령마다
+    DSP 다음에 부른다. 사건이 없으면 아무것도 하지 않는다. *)
+
 val pulled_in_time : t -> cycle:int -> bool
 (** 포트에 접근할 때만 당기는 장치(Tandy 칩, Disney 의 FIFO)가 포트 쪽
     시각과 [cycle](CPU 사이클) 가운데 이른 쪽을 넘어 세지 않았는지. 장치가
@@ -184,13 +198,23 @@ val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> 
     and copies the DAC again. A
     Disney's copy moves at each 7 kHz drain while samples wait behind its
     front. Its level is an 8-bit SB sample's, on both sides, outside the
-    Sound Blaster's mixer. *)
+    Sound Blaster's mixer.
+
+    The GUS is heard through a copy pulled to [cycle] ({!Dos_gus.listen})
+    and walked frame by frame; its level is the voices' sum in their state
+    of the moment ({!Dos_gus.level}), each side scaled as the SB's 16-bit
+    DAC, outside the SB's mixer. The copy shares the card's DRAM: a DMA
+    unit or a 3X7 write first makes the sound up to its own cycle. A 3X5
+    write makes the sound so far, then copies the card again. A copy in
+    reset or with its DACs off is silent and not walked. The DSP's
+    changes and the GUS's events run in cycle order: before a DSP change
+    makes the sound up to its cycle, the GUS's events due by then run. *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The frames not taken yet ({!Dos_audio.take}), up to
-    [cycle] — or up to the DSP's next event when that is earlier, since the
-    next step runs it at its own cycle. [None] when {!start_audio} was
-    not called. *)
+    [cycle] — or up to the DSP's or the GUS's next event when that is
+    earlier, since the next step runs it at its own cycle. [None] when
+    {!start_audio} was not called. *)
 
 val audio_clipped : t -> int option
 (** How many samples were clipped to the 16-bit range: the mixer's and the

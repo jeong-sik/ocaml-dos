@@ -156,6 +156,9 @@ type t = {
      (max_int for none). Not in the record. *)
   mutable voice_status : int;
   mutable voice_due : int;
+  (* run just before a DRAM byte changes, with its cycle: the listener's
+     hook ({!on_dram_write}), not machine state *)
+  mutable on_dram : int -> unit;
 }
 
 let new_timer us =
@@ -168,7 +171,8 @@ let create () =
     dma_running = false; dma_start = 0; dma_slots = 0; timer_control = 0;
     timer1 = new_timer timer1_us; timer2 = new_timer timer2_us; sampling = 0; reset = 0;
     active = min_voices; voices = Array.init max_voices (fun _ -> Dos_gus_voice.create ());
-    frame_start = 0; frames = 0; irq_voice = 0; voice_status = 0; voice_due = max_int }
+    frame_start = 0; frames = 0; irq_voice = 0; voice_status = 0; voice_due = max_int;
+    on_dram = ignore }
 
 (* [c * num / den] rounded up and down, for any [c] whose
    [(c mod den) * num] fits *)
@@ -433,7 +437,11 @@ let port_out t ~now p v =
   else if p = select_port then (t.select <- v; t.low <- 0; true)
   else if p = data_low_port then (t.low <- v; true)
   else if p = data_high_port then (write_register t ~now ((v lsl byte_bits) lor t.low); true)
-  else if p = dram_port then (Bytes.set_uint8 t.dram t.dram_address v; true)
+  else if p = dram_port then begin
+    t.on_dram now;
+    Bytes.set_uint8 t.dram t.dram_address v;
+    true
+  end
   else false
 
 (* ---------- time ---------- *)
@@ -446,34 +454,54 @@ let due_at t ~hz =
 
 let next_frame t ~hz = if running t then frame_cycle ~hz t (t.frames + 1) else max_int
 
-let render_frame t =
-  if not (running t) then invalid_arg "Dos_gus.render_frame: the GF1 is in reset";
+let frame t =
+  if not (running t) then invalid_arg "Dos_gus.frame: the GF1 is in reset";
+  for i = 0 to t.active - 1 do
+    Dos_gus_voice.step t.voices.(i)
+  done;
+  t.frames <- t.frames + 1;
+  if t.frames >= t.voice_due then refresh_voices t
+
+let sounding t = t.reset land reset_sound = reset_sound
+
+let level t =
   let left = ref 0 and right = ref 0 in
-  if t.reset land reset_sound = reset_sound then
+  if sounding t then
     for i = 0 to t.active - 1 do
       let l, r = Dos_gus_voice.output t.voices.(i) ~dram:t.dram in
       left := !left + l;
       right := !right + r
     done;
-  for i = 0 to t.active - 1 do
-    Dos_gus_voice.step t.voices.(i)
-  done;
-  t.frames <- t.frames + 1;
-  if t.frames >= t.voice_due then refresh_voices t;
   (!left, !right)
 
-let dma_unit t ~to_card ~terminal value =
+let on_dram_write t f = t.on_dram <- f
+
+let dma_unit t ~at ~to_card ~terminal value =
   (if to_card then
      let inverted =
        t.dma_control land dma_invert <> 0
        && (t.dma_control land dma_data16 = 0 || t.dma_position land 1 = 1)
      in
+     t.on_dram at;
      Bytes.set_uint8 t.dram t.dma_position (if inverted then value lxor invert_bit else value));
   t.dma_position <- (t.dma_position + 1) land dram_mask;
   if terminal then begin
     t.dma_running <- false;
     t.dma_flag <- true;
     if t.dma_control land dma_tc_irq <> 0 then t.status <- t.status lor dma_irq
+  end
+
+(* every active voice moved by the frames due by [now] *)
+let run_frames t ~hz ~now =
+  if running t then begin
+    let due = mul_div (now - t.frame_start) ~num:frame_hz_base ~den:(t.active * hz) in
+    if due > t.frames then begin
+      for i = 0 to t.active - 1 do
+        Dos_gus_voice.run t.voices.(i) (due - t.frames)
+      done;
+      t.frames <- due;
+      refresh_voices t
+    end
   end
 
 let advance t ~hz ~now ~dma ~mem =
@@ -490,19 +518,22 @@ let advance t ~hz ~now ~dma ~mem =
     t.dma_slots <- t.dma_slots + 1;
     match Dos_dma.pull dma ~mem Dos_dma.Channel3 with
     | Dos_dma.Masked -> ()
-    | Dos_dma.Data { value; terminal } -> dma_unit t ~to_card ~terminal value
-    | Dos_dma.No_data { terminal } -> dma_unit t ~to_card:false ~terminal 0
+    | Dos_dma.Data { value; terminal } ->
+      dma_unit t ~at:(slot_cycle ~hz t t.dma_slots) ~to_card ~terminal value
+    | Dos_dma.No_data { terminal } -> dma_unit t ~at:now ~to_card:false ~terminal 0
   done;
-  if running t then begin
-    let due = mul_div (now - t.frame_start) ~num:frame_hz_base ~den:(t.active * hz) in
-    if due > t.frames then begin
-      for i = 0 to t.active - 1 do
-        Dos_gus_voice.run t.voices.(i) (due - t.frames)
-      done;
-      t.frames <- due;
-      refresh_voices t
-    end
-  end
+  run_frames t ~hz ~now
+
+(* The listener's card: the registers, voices and frame grid its own, the
+   DRAM shared, the DMA and the timers stopped so that nothing it runs
+   writes DRAM or raises a flag of the card's. *)
+let listen t ~hz ~cycle =
+  let l =
+    { t with voices = Array.map Dos_gus_voice.copy t.voices; dma_running = false;
+             timer1 = new_timer timer1_us; timer2 = new_timer timer2_us; on_dram = ignore }
+  in
+  run_frames l ~hz ~now:cycle;
+  l
 
 (* In counts, not cycles: a crafted count turned into cycles could wrap.
    [tick_cycle tm k <= cycle] is [k <= floor ((cycle - start) / tick)]. *)

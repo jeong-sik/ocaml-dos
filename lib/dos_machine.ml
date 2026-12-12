@@ -321,6 +321,9 @@ let step_result t =
             ~dma:(Dos_ports.dma t.ports) ~mem:t.mem then
          Dos_pic.raise_irq pic Dos_pic.Sound_blaster
      | Some _ | None -> ());
+    (* GUS 의 타이머·DMA·음성 표시는 DSP 다음에 돈다. 소리를 켰으면 DSP 가
+       소리를 바꾸기 전에 그때까지의 GUS 사건을 먼저 돌린다(Dos_ports). *)
+    Dos_ports.run_gus t.ports ~cycle:cyc;
     (* 요청은 IF 가 켜지고, 마스크가 풀리고, 같거나 높은 줄이 EOI 를 받을
        때까지 IRR 에 남는다 — 버리면 임계구역이 긴 프로그램에서 시계가
        느려지고 키가 사라진다. 벡터가 0:0 이면 아무것도 넣지 않고, 그 줄은

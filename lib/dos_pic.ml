@@ -1,7 +1,7 @@
 (* The two 8259As of a PC/AT, as far as a real-mode DOS game drives them.
    See dos_pic.mli. *)
 
-type line = Timer | Keyboard | Rtc | Sound_blaster
+type line = Timer | Keyboard | Rtc | Gus | Sound_blaster
 type controller = Master | Slave
 
 type chip = {
@@ -24,13 +24,13 @@ let cascade_bit = 1 lsl cascade_input
 
 (* Priority order: the first line is the highest. The slave's lines rank
    where the cascade sits on the master, between IR1 and IR3. *)
-let lines = [ Timer; Keyboard; Rtc; Sound_blaster ]
+let lines = [ Timer; Keyboard; Rtc; Gus; Sound_blaster ]
 
 let controller = function
-  | Timer | Keyboard | Sound_blaster -> Master
+  | Timer | Keyboard | Gus | Sound_blaster -> Master
   | Rtc -> Slave
 
-let number = function Timer -> 0 | Keyboard -> 1 | Sound_blaster -> 7 | Rtc -> 0
+let number = function Timer -> 0 | Keyboard -> 1 | Gus -> 5 | Sound_blaster -> 7 | Rtc -> 0
 let bit l = 1 lsl number l
 
 let vector l =
