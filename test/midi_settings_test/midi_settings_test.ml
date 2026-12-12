@@ -63,26 +63,31 @@ let gm_bytes =
       [ 0xB3; 101; 0; 100; 0; 6; 5; 38; 20 ];
       [ 0xE3; 0; 80; 0xA3; 60; 40; 0xD3; 30 ];
       [ 0xB4; 99; 1 ];
+      [ 0xB1; 64; 127 ];
       [ 0x93; 60 ];
     ]
 
 (* the test ROM of 256 waves: its made-up timbres only name waves it
    has. Its timbre 4 sounds through the samples taken below; part 1's
-   own at power-on is timbre 0. *)
+   own at power-on is timbre 0. A note-off reaches only a timbre that
+   sustains, so the copy below clears its no-sustain byte. *)
 let wide = Mt32_rom_builder.wide_rom ()
 let mt32_profile = Midi_mt32_rom.profile wide
 let rom_timbre = 4
 let timbre_size = 246
 let padded = 256
+let no_sustain_cell = 13
 
-(* MT-32 (part 1 on channel 2): ROM timbre 4 into bank M slot 3, a patch
-   naming that slot, the program that takes it, a name byte of the timbre
-   temp, master tune, part 8 moved to channel 16, and controllers *)
+(* MT-32 (part 1 on channel 2): ROM timbre 4, made to sustain, into bank
+   M slot 3, a patch naming that slot, the program that takes it, a name
+   byte of the timbre temp, master tune, part 8 moved to channel 16, and
+   controllers, the hold pedal among them *)
 let mt32_bytes =
   List.concat
     [
       dt1 (at timbres (3 * padded))
-        (List.init timbre_size (fun k -> Char.code (Midi_mt32_rom.timbres wide).[(rom_timbre * padded) + k]));
+        (List.init timbre_size (fun k ->
+             if k = no_sustain_cell then 0 else Char.code (Midi_mt32_rom.timbres wide).[(rom_timbre * padded) + k]));
       dt1 (at patches (5 * 8)) [ 2; 3; 30 ];
       [ 0xC1; 5 ];
       dt1 (at timbre_temp 1) [ 0x44 ];
@@ -142,7 +147,9 @@ let samples s n =
 
 let settings_of s = match Midi_synth.settings s with Some m -> m | None -> failwith "a silent module"
 
-let test_module name device bytes ~note =
+(* [note], half the samples, [off], the other half: a held pedal keeps
+   the note through [off] *)
+let test_module name device bytes ~note ~off =
   let kind = match Midi_synth.kind device with Some k -> k | None -> failwith "a silent device" in
   let machine = M.create kind in
   feed machine bytes;
@@ -154,13 +161,17 @@ let test_module name device bytes ~note =
   (* started from read-back settings at that tick, then a note *)
   let restored = Midi_synth.create ~rate ~tick:played ~settings:(load (save machine)) device in
   let fresh = Midi_synth.create ~rate ~tick:played device in
-  List.iter (Midi_synth.byte s) note;
-  List.iter (Midi_synth.byte restored) note;
-  List.iter (Midi_synth.byte fresh) note;
-  let heard = samples s sound_samples in
+  let half = sound_samples / 2 in
+  let play s =
+    List.iter (Midi_synth.byte s) note;
+    let held = samples s half in
+    List.iter (Midi_synth.byte s) off;
+    held @ samples s half
+  in
+  let heard = play s in
   check (name ^ ": the note sounds") (List.exists (fun (l, r) -> l <> 0 || r <> 0) heard);
-  check (name ^ ": started from the settings, the same samples") (samples restored sound_samples = heard);
-  check (name ^ ": at power-on instead, other samples") (samples fresh sound_samples <> heard)
+  check (name ^ ": started from the settings, the same samples") (play restored = heard);
+  check (name ^ ": at power-on instead, other samples") (play fresh <> heard)
 
 let test_kinds () =
   check "silent has no kind" (Midi_synth.kind Midi_synth.Silent = None);
@@ -248,9 +259,9 @@ let test_refused () =
 
 let () =
   test_round_trips ();
-  test_module "GM" gm gm_bytes ~note:[ 0x91; 60; 100; 0x93; 64; 90 ];
+  test_module "GM" gm gm_bytes ~note:[ 0x91; 60; 100; 0x93; 64; 90 ] ~off:[ 0x81; 60; 0; 0x83; 64; 0 ];
   (* part 1 alone, playing bank M *)
-  test_module "MT-32" mt32 mt32_bytes ~note:[ 0x91; 60; 100 ];
+  test_module "MT-32" mt32 mt32_bytes ~note:[ 0x91; 60; 100 ] ~off:[ 0x81; 60; 0 ];
   test_kinds ();
   test_refused ();
   if !failed > 0 then begin
