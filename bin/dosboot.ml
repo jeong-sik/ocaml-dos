@@ -288,12 +288,7 @@ let () =
   in
   (* 요청한 음원을 낼 수 없으면 부팅 전에 멈춘다(RFC 0009) *)
   let midi =
-    (* the data is read only when it will be heard *)
-    if Option.is_some !midi && !audio_out = "" then begin
-      prerr_endline "--midi needs --audio-out: the module is heard only there";
-      exit 2
-    end;
-    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
+    match Midi_data.of_flags ~known:Midi_mt32_known.roms ~output_flag:"--audio-out" ~output:!audio_out !midi ~dir:!midi_dir with
     | Ok device -> device
     | Error e ->
       prerr_endline e;
@@ -307,7 +302,8 @@ let () =
      exit 2);
   let m =
     Dos_machine.create ?model:!cpu ~speed ~mpu401:(!mpu401 || Option.is_some midi) ~tandy_sound:!tandy_sound
-      ?lpt_dac:!lpt_dac ~gus:!gus ?sound_blaster ()
+      ?lpt_dac:!lpt_dac ~gus:!gus ?midi:(Option.bind midi Midi_synth.kind)
+      ?sound_blaster ()
   in
   let record_unserved, print_unserved = unserved_tally () in
   if !unserved then Dos_machine.on_unserved m record_unserved;
@@ -458,7 +454,11 @@ let () =
      close_out oc;
      Printf.printf "audio %s: %d frames, clipped %d\n" !audio_out
        (!written / Dos_audio.frame_bytes channels)
-       (Option.value ~default:0 (Dos_machine.audio_clipped m)));
+       (Option.value ~default:0 (Dos_machine.audio_clipped m));
+     match (midi, Dos_machine.midi_dropped m) with
+     | Some _, Some d ->
+       Printf.printf "midi dropped: sysex %d, data bytes %d, queue full %d\n" d.sysex d.data_bytes d.queue_full
+     | None, (Some _ | None) | Some _, None -> ());
   let c = Dos_machine.cpu_of m in
   let fw, fh = Dos_machine.frame_dims m in
   Printf.printf "mode=%02xh frame=%dx%d\n%!" (Dos_machine.video_mode m) fw fh;

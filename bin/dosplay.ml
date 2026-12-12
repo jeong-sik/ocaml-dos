@@ -60,10 +60,21 @@ type state = {
 }
 
 (* 기계를 바꾸면(Shift+F11) 새 기계도 소리를 낸다. 스냅숏은 표본을
-   담지 않는다. *)
+   담지 않는다. MIDI 음원은 기계의 MIDI 설정에서 시작하므로, 되살린 기계의
+   설정이 --midi 와 다른 장치의 것이면(또는 없으면) MIDI 는 울리지 않는다. *)
+let midi_for st =
+  match st.midi with
+  | None -> None
+  | Some device -> (
+    match (Midi_synth.kind device, Dos_machine.midi_kind st.m) with
+    | Some k, Some saved when Midi_settings.equal_kind k saved -> Some device
+    | (None | Some _), (None | Some _) ->
+      prerr_endline "the machine's MIDI settings are not of --midi's device: MIDI is silent";
+      None)
+
 let listen st =
   Option.iter
-    (fun a -> Dos_machine.start_audio ~channels:(Audio_pipe.channels a) ?midi:st.midi st.m ~rate:audio_rate)
+    (fun a -> Dos_machine.start_audio ~channels:(Audio_pipe.channels a) ?midi:(midi_for st) st.m ~rate:audio_rate)
     st.audio
 
 let pump_audio st =
@@ -278,12 +289,7 @@ let () =
   in
   (* 요청한 음원을 낼 수 없으면 시작하기 전에 멈춘다(RFC 0009) *)
   let midi =
-    (* the data is read only when it will be heard *)
-    if Option.is_some !midi && !audio_cmd = "" then begin
-      prerr_endline "--midi needs --audio-cmd: the module is heard only there";
-      exit 2
-    end;
-    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
+    match Midi_data.of_flags ~known:Midi_mt32_known.roms ~output_flag:"--audio-cmd" ~output:!audio_cmd !midi ~dir:!midi_dir with
     | Ok device -> device
     | Error e ->
       prerr_endline e;
@@ -312,7 +318,7 @@ let () =
        exit 2);
     let m =
       Dos_machine.create ?model:!cpu ~speed ~mpu401:(Option.is_some midi) ~tandy_sound:!tandy_sound ?lpt_dac:!lpt_dac
-        ~gus:!gus ?sound_blaster ()
+        ~gus:!gus ?midi:(Option.bind midi Midi_synth.kind) ?sound_blaster ()
     in
     List.iter (mount_dir m) (List.rev !dirs);
     List.iter

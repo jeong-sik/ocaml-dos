@@ -102,18 +102,30 @@ let test_mt32 () =
   check "no folder"
     (match D.load ~known D.Mt32 ~dir:(Filename.concat (Filename.get_temp_dir_name ()) "midi_data_test_none") with
      | Error (D.Unreadable _) -> true
-     | Ok _ | Error _ -> false)
+     | Ok _ | Error _ -> false);
+  with_folder mt32_pair (fun dir ->
+      (* an editor's lock file: a hidden link to nothing *)
+      Unix.symlink "nowhere" (Filename.concat dir ".#lost.rom");
+      check "a hidden link to nothing: not looked at" (Result.is_ok (D.load ~known D.Mt32 ~dir));
+      Unix.symlink "nowhere" (Filename.concat dir "lost.rom");
+      check "a link to nothing: the folder unreadable"
+        (match D.load ~known D.Mt32 ~dir with Error (D.Unreadable _) -> true | Ok _ | Error _ -> false))
 
 let test_flags () =
   check "the values" (List.map fst D.kinds = [ "gm"; "mt32" ]);
-  check "neither flag" (D.of_flags ~known None ~dir:"" = Ok None);
-  check "--midi-dir alone" (D.of_flags ~known None ~dir:"x" = Error "--midi-dir needs --midi gm|mt32");
-  check "--midi alone" (D.of_flags ~known (Some D.Gm) ~dir:"" = Error "--midi needs --midi-dir DIR");
+  let of_flags ?(output = "out.wav") = D.of_flags ~known ~output_flag:"--audio-out" ~output in
+  check "neither flag" (of_flags None ~dir:"" = Ok None);
+  check "--midi-dir alone" (of_flags None ~dir:"x" = Error "--midi-dir needs --midi gm|mt32");
+  check "--midi alone" (of_flags (Some D.Gm) ~dir:"" = Error "--midi needs --midi-dir DIR");
   with_folder [ ("bank.sf2", sf2) ] (fun dir ->
-      check "both" (Result.is_ok (D.of_flags ~known (Some D.Gm) ~dir)));
+      check "both" (Result.is_ok (of_flags (Some D.Gm) ~dir)));
+  (* the folder is not there: the data would be an error if it were read *)
+  check "no sound output: refused before the data is read"
+    (of_flags ~output:"" (Some D.Gm) ~dir:"no-such-folder"
+     = Error "--midi needs --audio-out: the module is heard only there");
   with_folder [] (fun dir ->
       check "data that does not load: named"
-        (match D.of_flags ~known (Some D.Mt32) ~dir with
+        (match of_flags (Some D.Mt32) ~dir with
          | Error e -> String.starts_with ~prefix:"--midi: no whole ROM pair" e
          | Ok _ -> false))
 

@@ -292,8 +292,8 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
   (71h-77h 는 EOI 만). 시각·RAM 쓰기는 버린다
 - **MPU-401**(`dosboot --mpu401`, 기본은 뺌): 330h·331h 의 UART 전용
   카드(Sound Blaster 16 의 종류). 리셋(FFh)과 UART 모드(3Fh)에 FEh 로 답한다.
-  MIDI 바이트는 `--midi` 음원이 듣고, 음원이 없으면 버린다. intelligent 모드
-  명령에는 답하지 않는다
+  `--midi` 를 주면 MIDI 바이트가 설정을 남기고(스냅숏에 든다) 음원이 듣는다.
+  주지 않으면 버린다. intelligent 모드 명령에는 답하지 않는다
 - **Tandy·PCjr 3음**(`--tandy-sound`, 기본은 뺌, RFC 0008): C0h·C1h 에 쓴
   바이트가 SN76496 의 톤 셋·잡음 하나·감쇠 넷을 정한다. 읽기는 FFh 다. 기계
   정체성(F000:FFFE)은 그대로라, 설치 프로그램에서 Tandy 소리를 고르는 게임만
@@ -595,8 +595,13 @@ audio /tmp/tone.wav: 20491 samples, clipped 0
 을 읽고, 그 짝이 없으면 `CM32L_CONTROL.ROM`·`CM32L_PCM.ROM` 을 읽는다. 이름의
 대소문자는 가리지 않는다. ROM 은 SHA-1 로 가려서 모르는 ROM 은 받지 않는다.
 데이터가 없거나 틀리면, 또 `--audio-out` 이 없으면 부팅 전에 멈춘다. MPU-401
-과 Sound Blaster 의 MIDI(UART 모드, 38h)가 이 음원으로 간다. 음원은 소리를 켤
-때 전원을 막 켠 상태로 시작한다.
+과 Sound Blaster 의 MIDI(UART 모드, 38h)가 이 음원으로 간다. 기계는 그
+바이트가 남긴 설정(채널의 프로그램, MT-32 에 올린 음색)을 소리와 상관없이
+들고 스냅숏에 담는다. 음원은 그 설정에서 울리는 음 없이 시작한다.
+끝나면 `audio` 줄 다음에 `midi dropped:` 줄이 음원이 내지 못한 것을 센다:
+끊기거나 너무 긴 SysEx, MT-32 가 아무 데도 쓰지 않은 데이터 바이트, MT-32 의
+사건 줄이 차서 버린 메시지. 폴더에 대상이 없는 링크처럼 열어 볼 수 없는 이름이
+있으면 그 이름을 대고 멈춘다.
 
 `--unserved` 는 이 기계가 받지 못한 INT 호출을 끝에 stderr 로 센다.
 `no-function` 은 호스트 서비스(21h·10h·15h·16h·1Ah·2Fh·33h)에 그 기능이 없을 때,
@@ -675,7 +680,8 @@ dune build --root . --profile release
   Disney Sound Source 를 더 꽂는다. `--gus` 는 Gravis UltraSound 를 더 꽂는다.
 - `--midi gm|mt32` 와 `--midi-dir DIR` 은 `dosboot` 와 같다. `--audio-cmd` 가
   없으면 시작하지 않는다. `--state` 로 이어 할 때는 상태 파일의 기계에 MPU-401 이 있어야
-  330h 가 들린다.
+  330h 가 들린다. 상태 파일의 MIDI 설정이 `--midi` 와 다른 기기의 것이거나 없으면
+  MIDI 는 소리를 내지 않는다.
 - `--cpu 286|386` 은 CPU 모델을 고른다(`dosboot --cpu` 와 같다). 기본은 286
   이다. 386 이 필요한 게임은 `--cpu 386` 없이 시작하면 첫 386 명령에서
   `Cpu86_state.Unsupported` 예외로 죽는다. `--state` 로 이어 할 때는 상태
@@ -822,10 +828,9 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
   키온부터 난다. 리듬 모드의 하이햇·스네어·심벌은 하이햇과 심벌 연산자가
   다시 키온된 뒤부터 곧은 실행과 같은 표본을 낸다.
 - MIDI 는 `--midi` 로 고른 General MIDI(SoundFont 2) 또는 MT-32 음원만 낸다
-  (RFC 0009). 음원은 스냅숏에 들지 않는다. 되살린 기계와 소리를 늦게 켠 기계의
-  음원은 그 전 바이트를 모른다. GM 은 다음 program change 까지 피아노로, MT-32
-  는 게임이 처음에 올린 음색 없이 ROM 의 음색으로 낸다. MT-32 는 실기 ROM 으로
-  확인하지 못했다.
+  (RFC 0009). 스냅숏은 MIDI 설정(채널 상태, MT-32 메모리)을 담고 울리던 음은
+  담지 않는다. 되살린 기계와 소리를 늦게 켠 기계는 다음 음부터 게임이 올린
+  음색과 고른 프로그램으로 낸다. MT-32 는 실기 ROM 으로 확인하지 못했다.
 
 ## 구조
 
@@ -847,7 +852,8 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
 | `Dos_opl_tables` | OPL2 의 고정 수 — 로그 사인·지수 표, 배수, 키 스케일 레벨, 엔벨로프 속도 |
-| `Midi_parser` 외 (`midi/`) | MIDI 합성기(RFC 0009, `ocaml-dos.midi_synth`) — 바이트를 메시지로(`Midi_parser`), GM 채널 상태(`Midi_channel`), 정수 표(`Midi_tables`), 기기를 고르는 얼굴(`Midi_synth`). SoundFont 2 뱅크 읽기(`Midi_sf2`, `Midi_sf2_mod`)와 GM 재생(`Midi_gm`, `Midi_gm_voice`, `Midi_gm_env`, 필터 `Midi_svf`). 기계에 기대지 않고 스냅숏에 들지 않는다 |
+| `Midi_settings` 외 | MIDI 바이트가 남기는 설정(RFC 0009 「스냅숏」, `ocaml-dos.midi_settings`) — 바이트를 메시지로(`Midi_parser`), GM 채널 상태(`Midi_channel`, `Midi_gm_settings`), MT-32 메모리와 파트의 컨트롤러(`Midi_mt32_profile`, `Midi_mt32_memory`, `Midi_mt32_settings`). 기계 상태라 스냅숏의 끝 기록(태그 4)에 든다 |
+| `Midi_synth` 외 (`midi/`) | MIDI 합성기(RFC 0009, `ocaml-dos.midi_synth`) — 정수 표(`Midi_tables`), 기기를 고르는 얼굴(`Midi_synth`). SoundFont 2 뱅크 읽기(`Midi_sf2`, `Midi_sf2_mod`)와 GM 재생(`Midi_gm`, `Midi_gm_voice`, `Midi_gm_env`, 필터 `Midi_svf`), MT-32 ROM 과 LA 합성. 기계에 기대지 않고 스냅숏에 들지 않는다. 소리를 켤 때 기계의 MIDI 설정에서 시작한다 |
 | `Dos_kbc` | 8042 키보드 컨트롤러 — make·break 바이트를 언제 0x60 에 올리는가, 컨트롤러·키보드 명령의 답 |
 | `Dos_keymap` | BIOS 키 워드 ↔ 키·수식키 표 |
 | `Dos_video` | 비디오 어댑터 — 모드, 평면 메모리, 그래픽 컨트롤러, 시퀀서, CRTC |

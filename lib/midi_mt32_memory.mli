@@ -65,6 +65,16 @@ val create : Midi_mt32_profile.t -> t
 
 val copy : t -> t
 
+val save : Midi_state_io.sink -> t -> unit
+(** The profile, then every area as it is now. *)
+
+val load : Midi_state_io.source -> t
+(** What {!save} wrote. An area of another size, a byte above what the
+    memory could hold there (the larger of its maximum and its power-on
+    value, or what a program change or a controller writes), a timbre
+    temp naming bank M, or a timbre temp byte taken from a ROM timbre
+    its part does not name, is refused. *)
+
 val profile : t -> Midi_mt32_profile.t
 
 val sysex : t -> string -> outcome

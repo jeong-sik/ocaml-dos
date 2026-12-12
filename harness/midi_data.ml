@@ -31,17 +31,22 @@ let ( let* ) = Result.bind
 
 (* A name that starts with a dot is hidden: macOS leaves ._bank.sf2
    beside bank.sf2 on a FAT disk, and it is no second bank. Folders do
-   not count either. *)
+   not count either. A name the system cannot look at, such as a link to
+   nothing, makes the folder unreadable: the message names it. *)
 let hidden name = String.length name > 0 && name.[0] = '.'
 
 let entries dir =
+  let keep files n =
+    let* files = files in
+    if hidden n then Ok files
+    else
+      match Sys.is_regular_file (Filename.concat dir n) with
+      | true -> Ok (n :: files)
+      | false -> Ok files
+      | exception Sys_error reason -> Error (Unreadable reason)
+  in
   match Sys.readdir dir with
-  | names ->
-    Ok
-      (List.sort compare
-         (List.filter
-            (fun n -> (not (hidden n)) && Sys.is_regular_file (Filename.concat dir n))
-            (Array.to_list names)))
+  | names -> Result.map (List.sort compare) (Array.fold_left keep (Ok []) names)
   | exception Sys_error reason -> Error (Unreadable reason)
 
 let read path =
@@ -90,11 +95,12 @@ let load ~known kind ~dir =
   let* names = entries dir in
   match kind with Gm -> bank dir names | Mt32 -> roms ~known dir names
 
-let of_flags ~known kind ~dir =
+let of_flags ~known ~output_flag ~output kind ~dir =
   match (kind, dir) with
   | None, "" -> Ok None
   | None, _ -> Error "--midi-dir needs --midi gm|mt32"
   | Some _, "" -> Error "--midi needs --midi-dir DIR"
+  | Some _, _ when output = "" -> Error ("--midi needs " ^ output_flag ^ ": the module is heard only there")
   | Some k, _ -> (
     match load ~known k ~dir with
     | Ok device -> Ok (Some device)

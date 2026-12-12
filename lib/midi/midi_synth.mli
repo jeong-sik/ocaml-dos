@@ -30,12 +30,22 @@ type device =
 
 type t
 
-val create : rate:int -> tick:int -> device -> t
-(** A module making [rate] samples a second, at power-on, whose first
-    sample is the [tick]th since time 0. The MT-32 puts its chip samples
-    on the grid that [tick] gives; General MIDI counts every time from a
-    note's start and needs none. Raises [Invalid_argument] unless [rate]
-    is positive and [tick] is not negative. *)
+val kind : device -> Midi_settings.kind option
+(** The settings a device keeps; [None] for {!Silent}. *)
+
+val create : rate:int -> tick:int -> ?settings:Midi_settings.t -> device -> t
+(** A module making [rate] samples a second, silent, whose first sample
+    is the [tick]th since time 0. It starts from [settings] (taken over,
+    not copied), or at power-on; {!Silent} keeps only their parser. The
+    MT-32 puts its chip samples on the grid that [tick] gives; General
+    MIDI counts every time from a note's start and needs none. Raises
+    [Invalid_argument] unless [rate] is positive and [tick] is not
+    negative, or if [settings] are not of [device]'s {!kind}. *)
+
+val settings : t -> Midi_settings.t option
+(** A copy of what the bytes so far left behind; [None] for {!Silent}.
+    An MT-32 has not yet applied what it holds in its queue. Feeding the
+    copy does not reach the module. *)
 
 val rate : t -> int
 
@@ -52,14 +62,19 @@ val right : t -> int
 val clipped : t -> int
 (** Samples so far with a value past the 16-bit range. *)
 
-val dropped_sysex : t -> int
-(** System exclusive messages too long to read ({!Midi_parser.sysex_limit}). *)
+type dropped = {
+  sysex : int;
+      (** system exclusive messages cut off or too long to read
+          ({!Midi_parser.dropped_sysex}), those before the module started
+          included when it started from settings *)
+  data_bytes : int;
+      (** system exclusive data bytes the MT-32 wrote nowhere, on its
+          display area or on no area ({!Midi_mt32.dropped_bytes}); 0 for
+          the other devices *)
+  queue_full : int;
+      (** messages the MT-32 dropped because its queue was full
+          ({!Midi_mt32.overflowed}); 0 for the other devices *)
+}
 
-val dropped_bytes : t -> int
-(** System exclusive data bytes the MT-32 wrote nowhere, on its display
-    area or on no area ({!Midi_mt32.dropped_bytes}); 0 for the other
-    devices. *)
-
-val overflowed : t -> int
-(** MIDI messages the MT-32 dropped because its queue was full
-    ({!Midi_mt32.overflowed}); 0 for the other devices. *)
+val dropped : t -> dropped
+(** What the module did not play so far. *)

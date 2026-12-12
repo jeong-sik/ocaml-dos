@@ -71,3 +71,9 @@ val event : t -> Midi_parser.event -> unit
     the settings the machine keeps. *)
 
 val pedal : t -> part:int -> bool
+
+val save : Midi_state_io.sink -> t -> unit
+(** The memory, then each part's controllers. *)
+
+val load : Midi_state_io.source -> t
+(** What {!save} wrote; a value outside its range is refused. *)

@@ -39,12 +39,13 @@ type t = {
   mutable right : int;
 }
 
-let create ~rate bank =
+let create ~rate ?(settings = S.create ()) bank =
   if rate <= 0 then invalid_arg "Midi_gm.create: the rate must be positive";
-  { bank; settings = S.create ();
+  { bank; settings;
     voice = Array.init voices (fun _ -> V.create bank ~rate); notes = 0;
     sum_left = ref 0; sum_right = ref 0; left = 0; right = 0 }
 
+let settings t = t.settings
 let left t = t.left
 let right t = t.right
 

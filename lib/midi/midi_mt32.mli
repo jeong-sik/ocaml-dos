@@ -32,12 +32,17 @@ type t
 val chip_rate : int
 (** 32000. *)
 
-val create : rate:int -> tick:int -> Midi_mt32_rom.t -> t
-(** At power-on, silent, nothing queued; the first output sample is the
-    [tick]th since time 0. Devices made at different ticks put their
-    chip samples on the same grid, so the same events before the same
-    output samples give the same samples. Raises [Invalid_argument]
-    unless [rate] is positive and [tick] is not negative. *)
+val create : rate:int -> tick:int -> ?settings:Midi_mt32_settings.t -> Midi_mt32_rom.t -> t
+(** Silent, nothing queued, from [settings] ({!Midi_mt32_parts.create});
+    the first output sample is the [tick]th since time 0. Devices made
+    at different ticks put their chip samples on the same grid, so the
+    same events before the same output samples give the same samples.
+    Raises [Invalid_argument] unless [rate] is positive and [tick] is
+    not negative. *)
+
+val settings : t -> Midi_mt32_settings.t
+(** What the events played so far left behind; a queued event has not
+    yet. *)
 
 val event : t -> Midi_parser.event -> unit
 (** Queues one event. *)

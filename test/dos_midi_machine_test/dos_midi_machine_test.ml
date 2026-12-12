@@ -8,60 +8,7 @@
    the same however often the host takes them, and with sound on or off
    the machine takes the same path and saves the same snapshot. *)
 
-let failed = ref 0
-
-let check name ok =
-  if not ok then begin
-    incr failed;
-    Printf.eprintf "FAIL %s\n%!" name
-  end
-
-let checki name got want =
-  if got <> want then begin
-    incr failed;
-    Printf.eprintf "FAIL %s: got %d want %d\n%!" name got want
-  end
-
-module S = Midi_synth
-module B = Sf2_builder
-
-let cpu_hz = Dos_ports.speed_hz Dos_ports.pc_speed
-let rate = Dos_audio.opl2_rate
-let fm_cycles = Dos_audio.opl2_pit_ticks * (cpu_hz / Dos_ports.pit_hz)
-let mpu_data = 0x330
-let mpu_command = 0x331
-let mpu_reset = 0xFF
-let uart_mode = 0x3F
-let dsp_write = 0x22C
-let dsp_uart = 0x34
-let dsp_midi_byte = 0x38
-
-(* ---------- MIDI ---------- *)
-
-let note_on = [ 0x90; 60; 127 ]
-let note_off = [ 0x80; 60; 0 ]
-let hard_left = [ 0xB0; 10; 0 ]
-let mt32_note_on = [ 0x91; 60; 127 ] (* part 1 listens on channel 2 *)
-let mt32_note_off = [ 0x81; 60; 0 ]
-
-(* a bank of one looped constant: a held note is a constant level *)
-let constant = 16000
-
-let bank =
-  let points = Array.make 2000 constant in
-  match
-    Midi_sf2.parse
-      (B.build
-         [ B.sample ~loop:(100, 1900) points ]
-         [ { B.i_global = None; i_zones = [ B.zone ~gens:[ (Midi_sf2.gen_sample_modes, 1) ] 0 ] } ]
-         [ { B.bank = 0; program = 0; p_global = None; p_zones = [ B.zone 0 ] } ])
-  with
-  | Ok b -> b
-  | Error e -> failwith ("the test bank: " ^ e)
-
-let gm = S.General_midi bank
-(* the test ROM of 256 waves: its made-up timbres only name waves it has *)
-let mt32 = S.Mt32 (Mt32_rom_builder.wide_rom ())
+open Midi_machine_fixture
 
 (* The module's left and right once a note held on [bytes] has settled. *)
 let settled bytes =
@@ -85,58 +32,6 @@ let heard_after bytes =
   done;
   !k
 
-(* ---------- the machine ---------- *)
-
-let ports m = m.Dos_state.ports
-
-(* The machine at [cycle]: the CPU's count and the port side's time
-   together, as a step leaves them. *)
-let advance m cycle =
-  let cpu = Dos_machine.cpu_of m in
-  Cpu86.load_state cpu { (Cpu86.save_state cpu) with Cpu86.saved_cycles = cycle };
-  Dos_ports.set_now (ports m) cycle
-
-let run m writes =
-  List.iter
-    (fun (cycle, port, v) ->
-      advance m cycle;
-      Dos_ports.port_out (ports m) port v)
-    writes
-
-let samples b = Array.init (Bytes.length b / 2) (fun i -> Bytes.get_int16_le b (2 * i))
-
-let take m ~cycle =
-  match Dos_ports.take_audio (ports m) ~cycle with
-  | Some b -> samples b
-  | None -> [||]
-
-type path = Mpu | Uart | Byte_38
-
-let path_name = function Mpu -> "330h" | Uart -> "22Ch in UART mode" | Byte_38 -> "38h"
-
-let machine = function
-  | Mpu -> Dos_machine.create ~mpu401:true ()
-  | Uart | Byte_38 -> Dos_machine.create ~sound_blaster:Dos_sb.Sb2 ()
-
-(* the writes before any MIDI byte *)
-let setup = function
-  | Mpu -> [ (0, mpu_command, uart_mode) ]
-  | Uart -> [ (0, dsp_write, dsp_uart) ]
-  | Byte_38 -> []
-
-(* The writes that send [bytes] from [cycle] on, a cycle apart: byte [i]
-   reaches the module at [cycle + i] whatever the path. *)
-let sends path ~cycle bytes =
-  List.concat
-    (List.mapi
-       (fun i b ->
-         let at = cycle + i in
-         match path with
-         | Mpu -> [ (at, mpu_data, b) ]
-         | Uart -> [ (at, dsp_write, b) ]
-         | Byte_38 -> [ (at, dsp_write, dsp_midi_byte); (at, dsp_write, b) ])
-       bytes)
-
 let left_of s = Array.init (Array.length s / 2) (fun i -> s.(2 * i))
 let right_of s = Array.init (Array.length s / 2) (fun i -> s.((2 * i) + 1))
 
@@ -158,13 +53,13 @@ let tick_cycle = note_tick * fm_cycles
 let off_at = 400_001
 let until = 600_000
 
-let play_note ?(channels = Dos_audio.Stereo) ?(midi = gm) ?(last = tick_cycle) path =
-  let m = machine path in
+let play_note ?(channels = Dos_audio.Stereo) ?(midi = gm) ?(last = tick_cycle) ?(bytes = hard_left @ note_on)
+    ?(off = note_off) path =
+  let m = machine ~midi path in
   Dos_ports.start_audio ~channels ~midi (ports m) ~rate ~cycle:0;
   run m (setup path);
-  let bytes = hard_left @ note_on in
   run m (sends path ~cycle:(last - List.length bytes + 1) bytes);
-  run m (sends path ~cycle:off_at note_off);
+  run m (sends path ~cycle:off_at off);
   take m ~cycle:until
 
 let test_paths () =
@@ -188,7 +83,7 @@ let test_paths () =
      it, as it hears bytes given before its first sample *)
   let left = left_of mpu and audible = note_tick + heard_after (hard_left @ note_on) in
   check "silent until the module would sound"
-    (left.(audible) <> 0 && Array.for_all (( = ) 0) (Array.sub left 0 (audible - 1)));
+    (left.(audible) <> 0 && Array.for_all (( = ) 0) (Array.sub left 0 audible));
   check "a byte a cycle before the tick: heard from that tick"
     (left_of (play_note ~last:(tick_cycle - 1) Mpu) = left);
   let later = left_of (play_note ~last:(tick_cycle + 1) Mpu) and span = (off_at / fm_cycles) - 2 in
@@ -214,25 +109,59 @@ let test_paths () =
   run m (setup Mpu @ sends Mpu ~cycle:tick_cycle note_on);
   check "sound off: no samples" (Dos_ports.take_audio (ports m) ~cycle:until = None)
 
+(* ---------- the MT-32's level and sides ---------- *)
+
+(* The module alone, given [bytes] after the samples before [note_tick],
+   at the machine's MIDI level *)
+let module_alone device bytes n =
+  let s = S.create ~rate ~tick:0 device in
+  for _ = 1 to note_tick do
+    S.sample s
+  done;
+  List.iter (S.byte s) bytes;
+  Array.init n (fun _ ->
+      S.sample s;
+      (Dos_audio.midi_level (S.left s), Dos_audio.midi_level (S.right s)))
+
+let side_frames = 3000
+
+let test_mt32_sides () =
+  let bytes = mt32_hard_left @ mt32_note_on in
+  let s = play_note ~midi:mt32 ~bytes ~off:mt32_note_off Mpu in
+  let got = Array.init side_frames (fun i -> (s.(2 * (note_tick + i)), s.((2 * (note_tick + i)) + 1))) in
+  let want = module_alone mt32 bytes side_frames in
+  check "MT-32: its left and right on the two sides at the MIDI level" (got = want);
+  check "MT-32 panned left: the sides differ" (Array.exists (fun (l, r) -> l <> r) want)
+
+(* ---------- what the module drops ---------- *)
+
+(* A system exclusive message cut off by a note-on, and three bytes for
+   the MT-32's display, which keeps none *)
+let cut_off = [ 0xF0; 0x41; 0x91; 60; 1 ]
+let display_area = 0x200000
+let display = dt1 display_area 0 [ 65; 66; 67 ]
+
+let test_dropped () =
+  let m = machine ~midi:mt32 Mpu in
+  check "sound off: no MIDI counts" (Dos_machine.midi_dropped m = None);
+  Dos_ports.start_audio ~midi:mt32 (ports m) ~rate ~cycle:0;
+  run m (setup Mpu @ sends Mpu ~cycle:tick_cycle (cut_off @ display));
+  ignore (take m ~cycle:until);
+  check "the module's drops reach the machine"
+    (Dos_machine.midi_dropped m = Some { S.sysex = 1; data_bytes = 3; queue_full = 0 })
+
 (* ---------- a late start ---------- *)
-
-let rec gcd a b = if b = 0 then a else gcd b (a mod b)
-
-(* sound turned on [late] cycles in starts its frames where a start at 0
-   has frame [frames] *)
-let frames = rate / gcd cpu_hz rate
-let late = frames * cpu_hz / rate
 
 let test_late_start ~midi ~on ~off name =
   let writes =
     setup Mpu @ sends Mpu ~cycle:(late + 50_001) on @ sends Mpu ~cycle:(late + 250_003) off
   in
   let stop = late + 400_000 in
-  let early = machine Mpu in
+  let early = machine ~midi Mpu in
   Dos_ports.start_audio ~midi (ports early) ~rate ~cycle:0;
   run early writes;
   let from_start = take early ~cycle:stop in
-  let later = machine Mpu in
+  let later = machine ~midi Mpu in
   advance later late;
   Dos_ports.start_audio ~midi (ports later) ~rate ~cycle:late;
   run later writes;
@@ -260,15 +189,27 @@ let program =
   ^ outs note_off ^ wait 0x2000
   ^ "\xcd\x20"
 
+(* The same through an SB Pro 2's DSP: the note-on in UART mode, a reset
+   that ends it (1 then 0 at 226h, wait for 22Eh's bit 7, read 22Ah's
+   AAh), the note-off a byte at a time after 38h *)
+let dsp_reset = 0x226
+let dsp_read = 0x22A
+let dsp_status = 0x22E
+let data_ready = 0x80
+let poll = in_al ^ "\xa8" ^ String.make 1 (Char.chr data_ready) ^ "\x74\xfb" (* in al,dx; test al,80h; jz poll *)
+
+let dsp_program =
+  mov_dx dsp_write ^ out_al dsp_uart ^ outs note_on ^ wait 0xFFFF
+  ^ mov_dx dsp_reset ^ out_al 1 ^ out_al 0 ^ mov_dx dsp_status ^ poll ^ mov_dx dsp_read ^ in_al
+  ^ mov_dx dsp_write ^ outs (List.concat_map (fun b -> [ dsp_midi_byte; b ]) note_off) ^ wait 0x2000
+  ^ "\xcd\x20"
+
 let budget = 2_000_000
+let mpu_machine () = Dos_machine.create ~mpu401:true ~midi:Midi_settings.General_midi ()
+let dsp_machine () = Dos_machine.create ~sound_blaster:Dos_sb.Sb_pro2 ~midi:Midi_settings.General_midi ()
 
-let save_exn m =
-  match Dos_snapshot.save m with
-  | Ok s -> s
-  | Error e -> failwith (Dos_snapshot.save_error_to_string e)
-
-let play ?(every = 0) ?(audio = true) () =
-  let m = Dos_machine.create ~mpu401:true () in
+let play ?(every = 0) ?(audio = true) ?(make = mpu_machine) ?(program = program) () =
+  let m = make () in
   Dos_machine.load_com m program;
   if audio then Dos_machine.start_audio ~midi:gm m ~rate;
   let buf = Buffer.create 65536 in
@@ -282,31 +223,37 @@ let play ?(every = 0) ?(audio = true) () =
   take ();
   (m, !n, samples (Buffer.to_bytes buf))
 
-let test_program () =
+let test_program name ~make ~program =
+  let play = play ~make ~program in
   let m, steps, s = play () in
-  check "the program ends" (Dos_machine.exited m);
+  check (name ^ ": the program ends") (Dos_machine.exited m);
   let l, r = settled note_on in
   let want = Float.to_int (Float.round (Float.of_int ((l asr 1) + (r asr 1)) /. 2.)) in
   let v, n = plateau s in
-  checki "the held note at the module's level" v want;
+  checki (name ^ ": the held note at the module's level") v want;
   (* 65535 loops of 5 cycles: 0.069 s *)
-  check (Printf.sprintf "held for the wait (%d frames)" n) (n > rate / 20);
-  checki "the end is silent" s.(Array.length s - 1) 0;
-  checki "nothing clipped" (Option.value ~default:(-1) (Dos_machine.audio_clipped m)) 0;
+  check (Printf.sprintf "%s: held for the wait (%d frames)" name n) (n > rate / 20);
+  checki (name ^ ": the end is silent") s.(Array.length s - 1) 0;
+  checki (name ^ ": nothing clipped") (Option.value ~default:(-1) (Dos_machine.audio_clipped m)) 0;
   let _, _, eager = play ~every:1 () and _, _, some = play ~every:777 () in
-  check "taking every step = taking once" (eager = s);
-  check "taking every 777 steps = taking once" (some = s);
+  check (name ^ ": taking every step = taking once") (eager = s);
+  check (name ^ ": taking every 777 steps = taking once") (some = s);
   let off, off_steps, none = play ~audio:false () in
-  checki "sound off: the same steps" off_steps steps;
-  checki "sound off: the same cycles" (Cpu86.cycles (Dos_machine.cpu_of off)) (Cpu86.cycles (Dos_machine.cpu_of m));
-  check "sound off: no samples" (Array.length none = 0);
-  check "sound on or off: the same snapshot" (save_exn off = save_exn m)
+  checki (name ^ ": sound off, the same steps") off_steps steps;
+  checki (name ^ ": sound off, the same cycles") (Cpu86.cycles (Dos_machine.cpu_of off))
+    (Cpu86.cycles (Dos_machine.cpu_of m));
+  check (name ^ ": sound off, no samples") (Array.length none = 0);
+  check (name ^ ": sound on or off, the same snapshot") (save_exn off = save_exn m)
 
 let () =
   test_paths ();
+  test_mt32_sides ();
+  test_dropped ();
   test_late_start ~midi:gm ~on:note_on ~off:note_off "GM";
   test_late_start ~midi:mt32 ~on:mt32_note_on ~off:mt32_note_off "MT-32";
-  test_program ();
+  test_program "330h" ~make:mpu_machine ~program;
+  test_program "SB Pro 2 DSP" ~make:dsp_machine ~program:dsp_program;
+  Midi_machine_restore.test ();
   if !failed > 0 then begin
     Printf.eprintf "%d failed\n" !failed;
     exit 1
