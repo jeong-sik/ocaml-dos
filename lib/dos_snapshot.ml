@@ -129,7 +129,7 @@ let magic = "OCAML-DOS-SNAPSHOT\000"
    Format 45 also takes device records after the mouse (RFC 0008): a tag
    byte, then the device's state, tags rising, none for a device the
    machine lacks. Tag 1 is the Tandy sound chip, tag 2 the parallel-port
-   DAC, tag 3 the GUS. A machine without them
+   DAC, tag 3 the GUS, tag 4 the MIDI settings. A machine without them
    writes the bytes it wrote before. *)
 let format_version = 45
 
