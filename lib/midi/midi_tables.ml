@@ -2,6 +2,7 @@
 
 let q30 = 1 lsl 30
 let q32 = 1 lsl 32
+let q16 = 1 lsl 16
 let frac_bits = 8
 let frac_mask = (1 lsl frac_bits) - 1
 
@@ -27,6 +28,31 @@ let pow2_table =
 let gain_table =
   Array.init (silent_cb + 1) (fun i ->
       round_noting (Float.pow 10. (-.Float.of_int i /. Float.of_int cb_per_decade) *. Float.of_int q30))
+
+(* The SoundFont 2 controller curves (8.2.4), in Q16 over a controller of
+   0-127. The concave curve is the decibel curve of 9.5.2's pictures:
+   960 cB times it, for a velocity counted down from 127, is
+   40 log10(velocity / 127) dB. It reaches 1 only at 127, where the
+   logarithm has no value. The convex curve is the concave one turned
+   end for end. *)
+let curve_steps = 127
+let concave_scale = 40. /. 96.
+
+let concave_table =
+  Array.init (curve_steps + 1) (fun v ->
+      if v = curve_steps then q16
+      else
+        let x = -.concave_scale *. Float.log10 (Float.of_int (curve_steps - v) /. Float.of_int curve_steps) in
+        round_noting (x *. Float.of_int q16))
+
+let convex_table = Array.init (curve_steps + 1) (fun v -> q16 - concave_table.(curve_steps - v))
+
+(* A quarter turn of sine in Q30, [sine_quarter] steps *)
+let sine_quarter = 1 lsl 14
+
+let sine_table =
+  Array.init (sine_quarter + 1) (fun i ->
+      round_noting (Float.sin (Float.pi /. 2. *. Float.of_int i /. Float.of_int sine_quarter) *. Float.of_int q30))
 
 let rounding_margin () = !margin
 
@@ -61,3 +87,33 @@ let samples_of_timecents ~rate tc =
   let x = rate * pow2_table.(rest) in
   let shift = 30 - oct in
   (x + (1 lsl (shift - 1))) asr shift
+
+let concave_q16 v = concave_table.(v)
+let convex_q16 v = convex_table.(v)
+
+let turn_bits = 16
+let turn = 1 lsl turn_bits
+
+let sin_q30 phase =
+  let p = phase land (turn - 1) in
+  let quarter = p lsr (turn_bits - 2) and i = p land (sine_quarter - 1) in
+  match quarter with
+  | 0 -> sine_table.(i)
+  | 1 -> sine_table.(sine_quarter - i)
+  | 2 -> -sine_table.(i)
+  | _ -> -sine_table.(sine_quarter - i)
+
+let cos_q30 phase = sin_q30 (phase + (turn / 4))
+
+(* The attenuation whose gain is [g]: the gain table falls with the
+   attenuation, so a binary search over 1/256 cB finds the smallest
+   attenuation whose gain is at most [g]. *)
+let cb_q8_of_gain g =
+  if g >= q30 then 0
+  else if g <= 0 then silent_cb lsl frac_bits
+  else
+    let rec go lo hi = if lo >= hi then lo else
+        let mid = (lo + hi) / 2 in
+        if gain_q30 ~cb_q8:mid <= g then go lo mid else go (mid + 1) hi
+    in
+    go 0 (silent_cb lsl frac_bits)
