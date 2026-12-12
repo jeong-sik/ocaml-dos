@@ -38,8 +38,14 @@ let speaker_on_answer = 0xFF
 let speaker_off_answer = 0x00
 let undocumented_answer = 0x00
 
-(* An 8-bit sample is unsigned: 80h is the DAC at rest. *)
-let dac_rest = 0x80
+(* An 8-bit sample is unsigned: 80h is an 8-bit sample at rest, and the
+   ADPCM decoder's start. A DAC value is a signed 16-bit level: an 8-bit
+   sample v plays as (v - 80h) x 256, so a 16-bit sample can play as
+   itself. [dac_rest] is the 16-bit level at rest. *)
+let u8_center = 0x80
+let u8_to_16_shift = 8
+let of_u8 v = (v - u8_center) lsl u8_to_16_shift
+let dac_rest = 0
 
 let length_of lo hi = 1 + lo + (hi lsl 8)
 
@@ -339,7 +345,7 @@ type t = {
   mutable speaker : bool;
   mutable test_register : int;
   mutable uart : bool;                 (* MIDI UART: 22Ch bytes are MIDI out *)
-  mutable dac_left : run;              (* what each DAC plays, 8-bit unsigned *)
+  mutable dac_left : run;              (* what each DAC plays, a signed 16-bit level *)
   mutable dac_right : run;
   mutable reference : int;             (* the ADPCM decoder's sample, 0..255 *)
   mutable row : int;                   (* the ADPCM decoder's step row *)
@@ -356,7 +362,7 @@ let create model =
     playback = Idle; timers = []; irq_high = false; time_constant = default_time_constant;
     block_length = default_block; speaker = false; test_register = 0;
     uart = false; dac_left = rest_run; dac_right = rest_run;
-    reference = dac_rest; row = 0; before_output = ignore }
+    reference = u8_center; row = 0; before_output = ignore }
 
 let model t = match t.card with Sb2_dsp -> Sb2 | Sb_pro2_dsp _ -> Sb_pro2
 
@@ -393,7 +399,7 @@ let output_at t c =
   if not t.speaker then (0, 0, max_int)
   else
     let l, next_l = run_at t.dac_left c and r, next_r = run_at t.dac_right c in
-    (l - dac_rest, r - dac_rest, min next_l next_r)
+    (l, r, min next_l next_r)
 
 let play t ~at ~span route values =
   t.before_output at;
@@ -409,11 +415,11 @@ let set_dac t ~at route v = play t ~at ~span:0 route [| v |]
    to [route]: an 8-bit sample, an ADPCM reference, or ADPCM codes. *)
 let take_byte t ~at ~span route format ~reference v =
   match adpcm_codes format v with
-  | None -> set_dac t ~at route v
+  | None -> set_dac t ~at route (of_u8 v)
   | Some _ when reference ->
     t.reference <- v;
     t.row <- 0;
-    set_dac t ~at route v
+    set_dac t ~at route (of_u8 v)
   | Some (k, codes) ->
     let values =
       Array.map
@@ -421,7 +427,7 @@ let take_byte t ~at ~span route format ~reference v =
           let v, row = adpcm_step k ~reference:t.reference ~row:t.row code in
           t.reference <- v;
           t.row <- row;
-          v)
+          of_u8 v)
         codes
     in
     play t ~at ~span route values
@@ -462,7 +468,7 @@ let reset_dsp t ~now =
   let hold run = { values = [| fst (run_at run now) |]; start = now; span = 0 } in
   t.dac_left <- hold t.dac_left;
   t.dac_right <- hold t.dac_right;
-  t.reference <- dac_rest;
+  t.reference <- u8_center;
   t.row <- 0;
   t.uart <- false;
   match t.card with
@@ -494,7 +500,7 @@ let start_auto t ~hz ~now format ~reference =
 
 let run t ~hz ~now req =
   match req with
-  | Direct_dac v -> set_dac t ~at:now Both v
+  | Direct_dac v -> set_dac t ~at:now Both (of_u8 v)
   | Unmodelled -> ()
   | Dma_once (format, length, reference) -> start_single t ~hz ~now format length ~reference
   | High_speed_once -> start_single t ~hz ~now Pcm8 t.block_length ~reference:false
