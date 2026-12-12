@@ -4,7 +4,9 @@
    DMA 5 of the card's own second controller, ending with the 16-bit IRQ
    that 22Fh acknowledges; D5h, D6h and D9h act on 16-bit transfers only;
    its stereo starts left; D1h and D3h only set a flag; its mixer answers
-   0Eh and 80h-82h; and its snapshot record carries all of it. *)
+   0Eh and 80h-82h; and its snapshot record carries all of it. Stage 3b2:
+   the CT1745's volumes scale the DACs and the FM chip from the write on
+   (the chip on its own: test/dos_sb_mixer_test). *)
 
 module C = Dos_snap_codec
 
@@ -351,7 +353,7 @@ let test_mixer () =
       check_int (Printf.sprintf "%02Xh" i) (mixer_in r i) v;
       mixer_out r i 0xFF;
       check_int (Printf.sprintf "%02Xh after a write" i) (mixer_in r i) v)
-    [ (0x80, 0x04); (0x81, 0x22); (irq_status, none_pending); (0x30, 0x0A); (0x04, 0x0A) ];
+    [ (0x80, 0x04); (0x81, 0x22); (irq_status, none_pending); (0x0C, 0x0A); (0x48, 0x0A) ];
   check_int "0Eh at power-on" (mixer_in r 0x0E) 0x11;
   mixer_out r 0x0E 0xFF;
   check_int "0Eh keeps the stereo switch" (mixer_in r 0x0E) 0x13;
@@ -405,6 +407,7 @@ let cmd_all rigs bytes = List.iter (fun c -> cmd c bytes) rigs
 let test_record () =
   let r = rig () in
   mixer_out r 0x0E 0x02;
+  mixer_out r 0x32 0x48;
   out r mixer_index 0x81;
   load16 r [ 0x0100; 0x0200; 0x0300; 0x0400; 0x0500; 0x0600 ];
   setup16 ~mode:read_auto r 6;
@@ -422,6 +425,7 @@ let test_record () =
   let first = List.hd !copies in
   check_int "the mixer index" (inp first mixer_index) 0x81;
   check_int "the stereo switch" (mixer_in first 0x0E) 0x13;
+  check_int "a volume" (mixer_in first 0x32) 0x48;
   let t0 = r.now in
   let at n = t0 + (n * (period / 2)) in
   agree "the start" r !copies [ at 1 ];
@@ -504,14 +508,16 @@ let quit = "\xcd\x20"
 
 let buffer_at = 0x200
 
-(* DMA 5 reading [words] at 1000:0200 — word address 8100h, page 0 (bit
-   0 of the page is not used) — then 41h and B0h with [mode]. *)
-let play16 mode words =
+(* [prefix], then DMA 5 reading [words] at 1000:0200 — word address
+   8100h, page 0 (bit 0 of the page is not used) — then 41h and B0h with
+   [mode]. *)
+let play16 ?(prefix = "") mode words =
   let len = List.length words - 1 in
   let phys = psp + buffer_at in
   let addr = (phys lsr 1) land 0xFFFF in
   let code =
-    out_al dma2_mask 0x05 ^ out_al dma2_flip_flop 0x00 ^ out_al dma2_mode read_once
+    prefix
+    ^ out_al dma2_mask 0x05 ^ out_al dma2_flip_flop 0x00 ^ out_al dma2_mode read_once
     ^ out_al dma5_address (addr land 0xff) ^ out_al dma5_address (addr lsr 8)
     ^ out_al dma5_page ((phys lsr 16) land 0xFE)
     ^ out_al dma5_count (len land 0xff) ^ out_al dma5_count (len lsr 8)
@@ -560,8 +566,64 @@ let test_machine_sound () =
   check "stereo: left the first and third" (plateaus l ~levels = [ level 0x4000; level 0x2000 ]);
   check "right the second and fourth" (plateaus r ~levels = [ level 0xC000; level 0xE000 ])
 
+let out_dx port v = "\xba" ^ w16 port ^ "\xb0" ^ byte v ^ "\xee" (* mov dx,port; mov al,v; out dx,al *)
+let mixer i v = out_dx mixer_index i ^ out_dx mixer_data v
+
+(* Level n of the CT1745 as -(31 - n) x 2 dB, out of 4096. *)
+let db_gain n = Float.to_int (Float.round (4096. *. (10. ** (-.float_of_int ((31 - n) * 2) /. 20.))))
+let full = 4096
+let top8 = Dos_audio.sb_level ((0xFF - 0x80) lsl 8)
+let scaled level n = level * db_gain n / full
+
+(* [prefix], then 10h FFh: the last frame, left and right. *)
+let direct_last prefix =
+  let l, r =
+    split
+      (play_machine ~channels:Dos_audio.Stereo
+         (prefix ^ to_dsp ^ dsp 0x10 ^ dsp 0xFF ^ wait 2000 ^ quit))
+  in
+  (l.(Array.length l - 1), r.(Array.length r - 1))
+
+let opl r v = out_dx 0x388 r ^ out_dx 0x389 v
+
+(* A tone on channel 0 after [prefix]. Outside OPL3 mode every channel
+   goes to both sides. *)
+let fm_tone prefix =
+  prefix
+  ^ opl 0x20 0x01 ^ opl 0x40 0x10 ^ opl 0x60 0xF0 ^ opl 0x80 0x77
+  ^ opl 0x23 0x01 ^ opl 0x43 0x00 ^ opl 0x63 0xF0 ^ opl 0x83 0x77
+  ^ opl 0xA0 0x98 ^ opl 0xB0 0x31 ^ wait 3000 ^ quit
+
+let test_machine_volume () =
+  check "at reset, as loud as the SB 2.0" (direct_last "" = (top8, top8));
+  check "voice left at 20" (direct_last (mixer 0x32 (20 lsl 3)) = (scaled top8 20, top8));
+  check "master right at 9 through 22h F4h"
+    (direct_last (mixer 0x22 0xF4) = (top8, scaled top8 9));
+  check "the MIDI volume leaves the DACs" (direct_last (mixer 0x34 0x00) = (top8, top8));
+  (* the time before a write keeps the old volume *)
+  let l, r =
+    split
+      (play_machine ~channels:Dos_audio.Stereo
+         (to_dsp ^ dsp 0x10 ^ dsp 0xFF ^ wait 2000 ^ mixer 0x32 0x00 ^ wait 2000 ^ quit))
+  in
+  let quiet = scaled top8 0 in
+  check "left: full, then -62dB from the write" (plateaus l ~levels:[ top8; quiet ] = [ top8; quiet ]);
+  check "right: full throughout" (plateaus r ~levels:[ top8; quiet ] = [ top8 ]);
+  let l, r = split (play_machine ~channels:Dos_audio.Stereo (fm_tone (mixer 0x34 (20 lsl 3)))) in
+  check "the tone sounds on the right" (Array.exists (fun v -> abs v > 1000) r);
+  let worst = ref 0 in
+  Array.iteri (fun i v -> worst := max !worst (abs (v - scaled r.(i) 20))) l;
+  (* each level is cut to whole units before the frame's rounding *)
+  check (Printf.sprintf "MIDI left at 20: -22dB of the right, within 2 (worst %d)" !worst) (!worst <= 2);
+  let l, r = split (play_machine ~channels:Dos_audio.Stereo (fm_tone (mixer 0x32 0x00))) in
+  check "the voice volume leaves FM" (l = r && Array.exists (fun v -> abs v > 1000) l)
+
 let test_snapshot_sound_off () =
-  let code = play16 (signed lor stereo) [ 0x4000; 0xC000; 0x2000; 0xE000; 0x1000 ] in
+  let code =
+    play16
+      ~prefix:(mixer 0x32 0x80 ^ mixer 0x22 0x5A ^ mixer 0x3C 0x00 ^ mixer 0x0A 0x03)
+      (signed lor stereo) [ 0x4000; 0xC000; 0x2000; 0xE000; 0x1000 ]
+  in
   let machine () =
     let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb16 () in
     Dos_machine.load_com m code;
@@ -596,6 +658,7 @@ let () =
   test_machine_ports ();
   test_blaster_env ();
   test_machine_sound ();
+  test_machine_volume ();
   test_snapshot_sound_off ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;

@@ -38,21 +38,10 @@
     through 22Eh is lost, as on the card's line into an edge-triggered PIC.
 
     {b SB Pro 2.} The same DSP commands, E1h answering 3.02, and a CT1345
-    mixer at 224h (index) and 225h (value): 00h resets it, 04h voice, 0Ah
-    microphone, 0Ch input, 0Eh stereo switch and output filter, 22h
-    master, 26h FM, 28h CD, 2Eh line. A register reads back what it
-    keeps of a write, with bits 4 and 0 of the volumes and 0Eh reading 1;
-    00h reads 00h, as DOSBox reads them. An index with no CT1345 register
-    reads 0Ah, as DOSBox answers such indices. That includes 02h, 06h and
-    08h, the SB 2.0 mixer's registers, which DOSBox does answer on an SB
-    Pro.
-    The filter bits (0Ch, 0Eh bit 5) are kept and read back but do not
-    filter the sound.
-    Reset and power-on put voice, master, FM and CD at full volume and
-    the rest at 0. A DSP reset leaves the mixer alone. With 0Eh bit 1 set,
-    the 8-bit DMA bytes alternate between the DACs, the first after a
-    reset going right ({!output_at}). The SB 2.0 has no mixer: 224h and
-    225h are not its ports.
+    mixer ({!Dos_sb_mixer}) at 224h (index) and 225h (value). With its
+    0Eh bit 1 set, the 8-bit DMA bytes alternate between the DACs, the
+    first after a reset going right ({!output_at}). The SB 2.0 has no
+    mixer: 224h and 225h are not its ports.
 
     {b SB16.} Everything above but the CT1345 mixer, E1h answering 4.05,
     and DSP 4.xx's own commands (Creative's Guide, chapter 6):
@@ -76,12 +65,11 @@
     reads FFh); an 8-bit block ends with the 8-bit IRQ, acknowledged
     through 22Eh. Both share the card's line. D1h and D3h only set the
     flag D8h answers: the SB16's DACs always sound. The mixer at 224h and
-    225h answers, at this stage, 00h (reset), 0Eh (the SB Pro's stereo
-    switch, which DOSBox-staging keeps on the SB16 for the old commands),
-    80h (IRQ 7: 04h), 81h (DMA 1 and 5: 22h) and 82h (the pending IRQs:
-    bit 0 8-bit, bit 1 16-bit, and bit 5 set as DOSBox-staging reads it).
-    Writes to 80h and 81h are dropped: the machine's wiring is fixed.
-    Every other index reads 0Ah and drops writes.
+    225h is a CT1745 ({!Dos_sb_mixer}), whose 0Eh bit 1 the old commands
+    follow, except for three indices that are the card's: 80h (IRQ 7:
+    04h), 81h (DMA 1 and 5: 22h) and 82h (the pending IRQs: bit 0 8-bit,
+    bit 1 16-bit, and bit 5 set as DOSBox-staging reads it). Writes to
+    them are dropped: the machine's wiring is fixed.
 
     {b Sources.} DOSBox-staging [src/hardware/audio/soundblaster.cpp]
     (command lengths, reset delay, 0E0h/0E1h/0D8h/0F8h answers, the
@@ -207,19 +195,16 @@ val on_output : t -> (int -> unit) -> unit
     mark, so a restored card plays on as the saved one would. *)
 
 val gain_unity : int
-(** The gain that leaves a level as it is: 2{^24}. *)
+(** The gain that leaves a level as it is: 2{^24}
+    ({!Dos_sb_mixer.gain_unity}). *)
 
 val dac_gains : t -> int * int
-(** The left and right gain on the DACs, out of {!gain_unity}: the voice
-    volume (04h) times the master volume (22h). Step n of 7 is
-    [-(7 - n) x 11/3] dB, step 0 -46dB, after the Guide's 0 to 7 as -46dB
-    to 0dB with step 4 at -11dB. Full volume, as after a reset, is
-    {!gain_unity}, so an SB Pro 2 whose mixer is never set sounds as loud
-    as an SB 2.0. The SB 2.0 is always at {!gain_unity}; so is the SB16
-    until its volumes come with their own stage (RFC 0008, 3b2). *)
+(** The left and right gain on the DACs, out of {!gain_unity}: the
+    mixer's voice volume times its master volume
+    ({!Dos_sb_mixer.dac_gains}). The SB 2.0 is always at {!gain_unity}. *)
 
 val fm_gains : t -> int * int
-(** The same for the FM chip: the FM volume (26h) times the master. *)
+(** The same for the FM chip: the FM (MIDI) volume times the master. *)
 
 (** {1 Snapshot} *)
 

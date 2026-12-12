@@ -319,86 +319,12 @@ let model_names = [ ("2", Sb2); ("pro2", Sb_pro2); ("16", Sb16) ]
    (Creative's Guide, Table 6-1; DOSBox-staging answers 4.05). *)
 let version = function Sb2 -> (0x02, 0x01) | Sb_pro2 -> (0x03, 0x02) | Sb16 -> (0x04, 0x05)
 
-(* ---------- CT1345 mixer (SB Pro 2) ---------- *)
+(* ---------- the mixer's ports (Dos_sb_mixer) ---------- *)
 
 let mixer_index_port = 0x224
 let mixer_data_port = 0x225
 
-(* The registers of the Creative Hardware Programming Guide's Figure 4-2.
-   [mixer_regs] is the order a snapshot writes them in; [mixer_slot] is
-   where each is kept. Every use goes through [mixer_slot], so the two
-   need not agree. *)
-type mixer_reg = Voice | Mic | Input | Output | Master | Fm | Cd | Line
-
-let mixer_regs = [| Voice; Mic; Input; Output; Master; Fm; Cd; Line |]
-
-let mixer_slot = function
-  | Voice -> 0 | Mic -> 1 | Input -> 2 | Output -> 3 | Master -> 4 | Fm -> 5 | Cd -> 6 | Line -> 7
-
-let mixer_reg_of_index = function
-  | 0x04 -> Some Voice
-  | 0x0A -> Some Mic
-  | 0x0C -> Some Input
-  | 0x0E -> Some Output
-  | 0x22 -> Some Master
-  | 0x26 -> Some Fm
-  | 0x28 -> Some Cd
-  | 0x2E -> Some Line
-  | _ -> None
-
-(* Any value written to 00h resets the mixer; 00h reads 00h. *)
-let mixer_reset_index = 0x00
-let mixer_reset_read = 0x00
-
-(* An index with no register reads 0Ah and drops writes (DOSBox
-   ctmixer_read's default for an SB Pro). *)
-let mixer_unknown_read = 0x0A
-
-(* A stereo volume holds the left step in bits 7-5 and the right in bits
-   3-1. 0Eh holds the stereo switch (bit 1) and the output filter's off
-   switch (bit 5). The filters are kept and read back; they do not change
-   the sound. *)
-let volume_bits = 0xEE
-let stereo_bit = 0x02
-let output_filter_off_bit = 0x20
-let output_bits = stereo_bit lor output_filter_off_bit
-let mic_bits = 0x06
-let all_bits = 0xFF
-
-(* What a register keeps of a write, and the bits that read 1 whatever was
-   written, as DOSBox reads them back: bits 4 and 0 of a volume and of
-   0Eh; 0Ah the two bits of its level; 0Ch the whole byte. *)
-let kept = function
-  | Voice | Master | Fm | Cd | Line -> volume_bits
-  | Output -> output_bits
-  | Mic -> mic_bits
-  | Input -> all_bits
-
-let volume_ones = 0x11
-
-let read_ones = function
-  | Voice | Master | Fm | Cd | Line | Output -> volume_ones
-  | Mic | Input -> 0
-
-(* After a write to 00h, and at power-on: the Guide's defaults (0: mono,
-   filters on, microphone input, line and microphone at -46dB), except
-   that voice, master, FM and CD start at step 7 (0dB) as DOSBox's
-   ctmixer_reset sets them. The Guide's step 4 (-11dB) for voice, master
-   and FM would play a game that never sets the mixer 22dB below the SB
-   2.0. *)
-let reset_value = function
-  | Voice | Master | Fm | Cd -> volume_bits
-  | Mic | Input | Output | Line -> 0
-
-(* Step n of a volume: -(7 - n) x 11/3 dB for n = 1..7, -46dB for 0 (the
-   Guide: 0 to 7 is -46dB to 0dB, step 4 is -11dB), as round(4096 x
-   10^(dB/20)). *)
-let step_gain_bits = 12
-let step_gains = [| 21; 325; 496; 757; 1154; 1761; 2686; 4096 |]
-let gain_unity = 1 lsl (2 * step_gain_bits)
-let step_mask = 0x7
-let left_step v = (v lsr 5) land step_mask
-let right_step v = (v lsr 1) land step_mask
+let gain_unity = Dos_sb_mixer.gain_unity
 
 type side = Left | Right
 
@@ -414,42 +340,24 @@ type turn = { mutable next_side : side; mutable fresh : bool }
 let first_side_pro = Right
 let first_side_16 = Left
 
-(* What the SB Pro 2 adds to the SB 2.0: the mixer and the stereo turn. *)
-type pro = {
-  mutable index : int;            (* 224h *)
-  regs : int array;               (* by [mixer_slot], each within [kept] *)
-  turn : turn;
-}
+(* What the SB Pro 2 adds to the SB 2.0: the CT1345 mixer and the stereo
+   turn. *)
+type pro = { mixer : Dos_sb_mixer.t; turn : turn }
 
-(* What the SB16 adds as far as this stage goes: the mixer's index and the
-   SB Pro's stereo switch (0Eh bit 1), which DOSBox-staging keeps on the
-   SB16 for the old commands; the stereo turn; and the second DMA
-   controller. This machine has that controller only with an SB16, so
+(* What the SB16 adds: the CT1745 mixer, the stereo turn, and the second
+   DMA controller. This machine has that controller only with an SB16, so
    the card carries it. *)
-type sb16 = {
-  mutable mixer_index : int;      (* 224h *)
-  mutable stereo_switch : bool;
-  turn16 : turn;
-  dma16 : Dos_dma.word Dos_dma.t;
-}
+type sb16 = { mixer16 : Dos_sb_mixer.t; turn16 : turn; dma16 : Dos_dma.word Dos_dma.t }
 
 type card = Sb2_dsp | Sb_pro2_dsp of pro | Sb16_dsp of sb16
 
-let reset_mixer p = Array.iter (fun reg -> p.regs.(mixer_slot reg) <- reset_value reg) mixer_regs
-
 let new_pro () =
-  let p =
-    { index = 0; regs = Array.make (Array.length mixer_regs) 0;
-      turn = { next_side = first_side_pro; fresh = true } }
-  in
-  reset_mixer p;
-  p
+  { mixer = Dos_sb_mixer.create Dos_sb_mixer.Ct1345;
+    turn = { next_side = first_side_pro; fresh = true } }
 
 let new_sb16 () =
-  { mixer_index = 0; stereo_switch = false; turn16 = { next_side = first_side_16; fresh = true };
-    dma16 = Dos_dma.create_second () }
-
-let stereo p = p.regs.(mixer_slot Output) land stereo_bit <> 0
+  { mixer16 = Dos_sb_mixer.create Dos_sb_mixer.Ct1745;
+    turn16 = { next_side = first_side_16; fresh = true }; dma16 = Dos_dma.create_second () }
 
 (* Where a DAC value goes: an SB 2.0, a mono transfer, a 10h byte and
    ADPCM play on both sides. *)
@@ -511,19 +419,15 @@ let blaster = function
   | Sb_pro2 -> "A220 I7 D1 T4"
   | Sb16 -> "A220 I7 D1 H5 T6"
 
-(* A source's volume times the master volume, left and right, out of
-   [gain_unity]. The SB 2.0 has no mixer; the SB16's volumes come with
-   its own stage (RFC 0008, 3b2). *)
-let gains t reg =
-  match t.card with
-  | Sb2_dsp | Sb16_dsp _ -> (gain_unity, gain_unity)
-  | Sb_pro2_dsp p ->
-    let v = p.regs.(mixer_slot reg) and m = p.regs.(mixer_slot Master) in
-    ( step_gains.(left_step v) * step_gains.(left_step m),
-      step_gains.(right_step v) * step_gains.(right_step m) )
+(* The SB 2.0 has no mixer. *)
+let mixer t =
+  match t.card with Sb2_dsp -> None | Sb_pro2_dsp p -> Some p.mixer | Sb16_dsp s -> Some s.mixer16
 
-let dac_gains t = gains t Voice
-let fm_gains t = gains t Fm
+let dac_gains t =
+  match mixer t with Some m -> Dos_sb_mixer.dac_gains m | None -> (gain_unity, gain_unity)
+
+let fm_gains t =
+  match mixer t with Some m -> Dos_sb_mixer.fm_gains m | None -> (gain_unity, gain_unity)
 
 let on_output t f = t.before_output <- f
 
@@ -592,8 +496,8 @@ let stereo_block t b =
     (match b.channels, t.card with
      | Stereo, _ -> true
      | Mono, _ | By_switch, Sb2_dsp -> false
-     | By_switch, Sb_pro2_dsp p -> stereo p
-     | By_switch, Sb16_dsp s -> s.stereo_switch)
+     | By_switch, Sb_pro2_dsp p -> Dos_sb_mixer.stereo p.mixer
+     | By_switch, Sb16_dsp s -> Dos_sb_mixer.stereo s.mixer16)
 
 (* The time of [samples] sample periods: 256 - TC µs each after 40h, one
    second over the rate after 41h or 42h. A rate is any number a program
@@ -772,38 +676,12 @@ let reset_write t ~hz ~now v =
   | Held, false -> t.reset <- Releasing (now + cycles_of_us ~hz reset_delay_us)
   | Held, true | (Running | Releasing _), false -> ()
 
-(* A volume or the stereo switch changes what the DACs and the FM chip
-   sound like from [now] on. *)
-let mixer_write t p ~now v =
-  if p.index = mixer_reset_index then begin
-    t.before_output now;
-    reset_mixer p
-  end
-  else
-    match mixer_reg_of_index p.index with
-    | None -> ()
-    | Some reg ->
-      t.before_output now;
-      p.regs.(mixer_slot reg) <- v land kept reg
-
-let mixer_read p =
-  if p.index = mixer_reset_index then mixer_reset_read
-  else
-    match mixer_reg_of_index p.index with
-    | None -> mixer_unknown_read
-    | Some reg -> p.regs.(mixer_slot reg) lor read_ones reg
-
-(* ---------- the SB16's mixer, as far as this stage goes ---------- *)
-
-(* 0Eh keeps the stereo switch and reads as the SB Pro's does, with the
-   filter on (DOSBox-staging ctmixer_read). 80h and 81h read the card's
-   wiring: IRQ 7 (bit 2), DMA 1 (bit 1) and DMA 5 (bit 5). Writes to them
-   are dropped: this machine's IRQ line and DMA channels are fixed (RFC
-   0008). 82h reads the pending IRQs, bit 0 8-bit and bit 1 16-bit, with
-   bit 5 set as DOSBox-staging reads it on an SB16; the MPU-401's (bit 2)
-   is not reported. A reset (00h) turns the stereo switch off, as on the
-   SB Pro 2. Every other index reads 0Ah and drops writes. *)
-let output_index = 0x0E
+(* 80h and 81h read the SB16's wiring: IRQ 7 (bit 2), DMA 1 (bit 1) and
+   DMA 5 (bit 5). Writes to them are dropped: this machine's IRQ line and
+   DMA channels are fixed (RFC 0008). 82h reads the pending IRQs, bit 0
+   8-bit and bit 1 16-bit, with bit 5 set as DOSBox-staging reads it on
+   an SB16; the MPU-401's (bit 2) is not reported. Every other index is
+   the CT1745's. *)
 let irq_select_index = 0x80
 let dma_select_index = 0x81
 let irq_status_index = 0x82
@@ -813,27 +691,19 @@ let irq_status_8 = 0x01
 let irq_status_16 = 0x02
 let irq_status_sb16 = 0x20
 
-let sb16_mixer_write t s ~now v =
-  if s.mixer_index = mixer_reset_index then begin
-    t.before_output now;
-    s.stereo_switch <- false
-  end
-  else if s.mixer_index = output_index then begin
-    t.before_output now;
-    s.stereo_switch <- v land stereo_bit <> 0
-  end
-
 let bit_if b v = if b then v else 0
 
-let sb16_mixer_read t s =
-  let i = s.mixer_index in
-  if i = mixer_reset_index then mixer_reset_read
-  else if i = output_index then volume_ones lor bit_if s.stereo_switch stereo_bit
-  else if i = irq_select_index then irq_select_7
+let sb16_mixer_read t m =
+  let i = Dos_sb_mixer.index m in
+  if i = irq_select_index then irq_select_7
   else if i = dma_select_index then dma_select_1_5
   else if i = irq_status_index then
     bit_if t.irq_high irq_status_8 lor bit_if t.irq16_high irq_status_16 lor irq_status_sb16
-  else mixer_unknown_read
+  else Dos_sb_mixer.read m
+
+(* A volume or the stereo switch changes what the DACs and the FM chip
+   sound like from [now] on. *)
+let mixer_write t m ~now v = Dos_sb_mixer.write m ~before:(fun () -> t.before_output now) v
 
 (* 22Fh: a read acknowledges the 16-bit IRQ and reads FFh (DOSBox-staging
    read_sb). *)
@@ -846,10 +716,12 @@ let port_out t ~hz ~now p v =
   else if p = write_port then begin write t ~hz ~now v; true end
   else
     match t.card with
-    | Sb_pro2_dsp m when p = mixer_index_port -> m.index <- v; true
-    | Sb_pro2_dsp m when p = mixer_data_port -> mixer_write t m ~now v; true
-    | Sb16_dsp s when p = mixer_index_port -> s.mixer_index <- v; true
-    | Sb16_dsp s when p = mixer_data_port -> sb16_mixer_write t s ~now v; true
+    | Sb_pro2_dsp { mixer = m; _ } | Sb16_dsp { mixer16 = m; _ } when p = mixer_index_port ->
+      Dos_sb_mixer.set_index m v;
+      true
+    | Sb_pro2_dsp { mixer = m; _ } | Sb16_dsp { mixer16 = m; _ } when p = mixer_data_port ->
+      mixer_write t m ~now v;
+      true
     | Sb2_dsp | Sb_pro2_dsp _ | Sb16_dsp _ -> false
 
 let read_data t =
@@ -876,10 +748,10 @@ let port_in t p =
   else if p = read_status_port then Some (read_status t)
   else
     match t.card with
-    | Sb_pro2_dsp m when p = mixer_index_port -> Some m.index
-    | Sb_pro2_dsp m when p = mixer_data_port -> Some (mixer_read m)
-    | Sb16_dsp s when p = mixer_index_port -> Some s.mixer_index
-    | Sb16_dsp s when p = mixer_data_port -> Some (sb16_mixer_read t s)
+    | Sb_pro2_dsp { mixer = m; _ } | Sb16_dsp { mixer16 = m; _ } when p = mixer_index_port ->
+      Some (Dos_sb_mixer.index m)
+    | Sb_pro2_dsp { mixer = m; _ } when p = mixer_data_port -> Some (Dos_sb_mixer.read m)
+    | Sb16_dsp { mixer16 = m; _ } when p = mixer_data_port -> Some (sb16_mixer_read t m)
     | Sb16_dsp _ when p = ack16_port ->
       t.irq16_high <- false;
       Some ack16_read
@@ -1182,32 +1054,23 @@ let read_turn_decoder r t turn =
      | Paused b -> Paused (marked b))
 
 (* After the SB 2.0 record: the mixer, then the turn and the decoder. *)
-let put_pro w { index; regs; turn } ~reference ~row playback =
-  C.put_u8 w ~what:"SB mixer index" C.byte index;
-  Array.iter (fun reg -> C.put_u8 w ~what:"SB mixer register" C.byte regs.(mixer_slot reg)) mixer_regs;
+let put_pro w { mixer; turn } ~reference ~row playback =
+  Dos_sb_mixer.write_state w mixer;
   put_turn_decoder w turn ~reference ~row playback
 
 let read_pro r t p =
-  p.index <- C.get_u8 r ~what:"SB mixer index" C.byte;
-  Array.iter
-    (fun reg ->
-      let v = C.get_u8 r ~what:"SB mixer register" C.byte in
-      if v land lnot (kept reg) <> 0 then C.fail "SB mixer register holds bits it does not keep";
-      p.regs.(mixer_slot reg) <- v)
-    mixer_regs;
+  Dos_sb_mixer.read_state r p.mixer;
   read_turn_decoder r t p.turn
 
 (* At the end of the SB16's record: its mixer, the turn and the decoder,
    then the second DMA controller. *)
-let put_sb16 w { mixer_index; stereo_switch; turn16; dma16 } ~reference ~row playback =
-  C.put_u8 w ~what:"SB mixer index" C.byte mixer_index;
-  C.put_bool w stereo_switch;
+let put_sb16 w { mixer16; turn16; dma16 } ~reference ~row playback =
+  Dos_sb_mixer.write_state w mixer16;
   put_turn_decoder w turn16 ~reference ~row playback;
   Dos_dma.write_state w dma16
 
 let read_sb16 r t s =
-  s.mixer_index <- C.get_u8 r ~what:"SB mixer index" C.byte;
-  s.stereo_switch <- C.get_bool r;
+  Dos_sb_mixer.read_state r s.mixer16;
   read_turn_decoder r t s.turn16;
   Dos_dma.read_state r s.dma16
 

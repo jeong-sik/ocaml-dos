@@ -1,0 +1,3 @@
+(test
+ (name dos_sb_mixer_test)
+ (libraries dosmachine))

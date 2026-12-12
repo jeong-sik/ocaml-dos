@@ -388,6 +388,32 @@ let test_opl3_ports () =
   Dos_ports.port_out p 0x38B 0x55;
   check_int "SB 2.0: 38Ah and 38Bh write nothing" (Dos_opl.register (Dos_ports.opl p) 0x20) 0x00
 
+(* The payloads of a fresh SB Pro 2 machine and of one after mixer
+   writes, as the core before the mixers moved into Dos_sb_mixer
+   (852928ef) wrote them. A round trip would not see the save and the
+   restore change their order together; these digests do. They change
+   when a fresh machine's state changes on purpose (its BIOS data, say);
+   then record them again from the core before the change and say why in
+   the commit. *)
+let fresh_pro_payload = "c13861c6b5c7463c7c5aeb616bc65491"
+let mixed_pro_payload = "2dafd79bd991d6f0b4cd8aabd7d1e15e"
+
+let payload_digest s =
+  Digest.to_hex (Digest.string (String.sub s snapshot_header_len (String.length s - snapshot_header_len)))
+
+let test_pinned_payloads () =
+  let fresh = Dos_machine.create ~sound_blaster:Dos_sb.Sb_pro2 () in
+  check "a fresh SB Pro 2's payload as before" (payload_digest (save_exn fresh) = fresh_pro_payload);
+  let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb_pro2 () in
+  let p = ports m in
+  List.iter
+    (fun (i, v) ->
+      Dos_ports.port_out p 0x224 i;
+      Dos_ports.port_out p 0x225 v)
+    [ (0x0E, 0x22); (0x04, 0xA4); (0x22, 0x6C); (0x0C, 0xFF); (0x26, 0x00); (0x0A, 0x06) ];
+  Dos_ports.port_out p 0x224 0x28;
+  check "after mixer writes, the payload as before" (payload_digest (save_exn m) = mixed_pro_payload)
+
 let test_machine_snapshot () =
   let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb_pro2 () in
   let p = ports m in
@@ -615,6 +641,7 @@ let () =
   test_side_record ();
   test_opl3_ports ();
   test_machine_snapshot ();
+  test_pinned_payloads ();
   test_blaster ();
   test_reset_sounds_as_sb2 ();
   test_stereo_machine ();
