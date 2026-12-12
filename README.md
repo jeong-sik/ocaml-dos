@@ -795,12 +795,12 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Cpu86` | 8086/186 코어. 메모리와 포트는 콜백으로 바깥에 있다 |
 | `Dos_state` | 기계 상태와 기본기 — 화면·커서·키 링·인터럽트 전달·시계, 게스트 메모리의 DOS 데이터 영역(0070h: ErrorMode·InDOS·WPErr·EXTERR·USER_IN_AX, 그 앞의 VERFLG·chSwitch·AllocMethod) |
 | `Dos_error` | INT 21h 에러 코드의 class·action·locus 와 기능마다 돌려줄 수 있는 코드 (MS-DOS 4.0 `MS_TABLE.ASM`) |
-| `Dos_ports` | 하드웨어 포트 — PIT, DAC, 스피커. PIC·DMA·키보드 포트는 아래 셋에 넘긴다 |
+| `Dos_ports` | 하드웨어 포트 — PIT, DAC, 스피커. PIC·DMA·키보드 포트는 아래 셋에 넘긴다. 소리를 낼 때 SB 믹서의 볼륨을 DAC 와 FM 에 곱한다 |
 | `Dos_pic` | 8259 인터럽트 컨트롤러 두 개(AT 캐스케이드) — 어느 IRQ 를 언제 넣는가 |
 | `Dos_dma` | 8237 DMA 컨트롤러 — 장치가 메모리의 어느 바이트를 언제 가져가는가. 두 번째 컨트롤러(채널 4-7, 포트 C0h-DEh)는 워드를 옮긴다(RFC 0008) |
 | `Dos_sb` | Sound Blaster 2.0·Pro 2·16 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, 8·16비트 IRQ, DAC 값(8·16비트 표본, ADPCM 해독), 스테레오 좌우 순번. SB16 은 두 번째 DMA 제어기를 가진다 |
 | `Dos_sb_mixer` | SB Pro 2 의 CT1345 와 SB16 의 CT1745 믹서 — 레지스터 읽기·쓰기, 리셋 값, DAC 와 FM 에 곱할 볼륨 |
-| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. SB 믹서의 볼륨을 DAC 와 FM 에 곱한다 |
+| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다 |
 | `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
 | `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
 | `Dos_opl_tables` | OPL2 의 고정 수 — 로그 사인·지수 표, 배수, 키 스케일 레벨, 엔벨로프 속도 |

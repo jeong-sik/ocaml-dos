@@ -21,22 +21,26 @@
       voice, MIDI (the FM chip), CD and line, left then right, and the
       microphone. Bits 2-0 read 0.
     - 3Bh-47h (PC speaker, output and input switches, gains, AGC, tone)
-      read back as written, as DOSBox-staging keeps them; they change no
-      sound.
+      read back as written, every bit, as the Guide gives them. They
+      change no sound: on a card the output gains and the tone would, and
+      DOSBox-staging leaves them out too. The PC speaker does not pass
+      through this card.
     - 04h, 22h, 26h, 28h and 2Eh are the CT1345's voice, master, MIDI, CD
       and line volumes over the new registers: a write sets each side's
       level to its nibble times two plus one, so nibble n is -(60 - 4n) dB
       as the Guide gives it; a read gives each side's level over two in
       its nibble. 0Ah sets the microphone to its three bits times four
-      plus one and reads that back over four (DOSBox-staging).
+      plus one and reads that back over four, as DOSBox-staging maps it:
+      n is -(60 - 8n) dB, where the Guide gives -(42 - 6n) dB. The
+      microphone has no source, so only the reads of 3Ah show it.
     - 0Eh keeps the SB Pro's stereo switch (bit 1) for the DSP's old
       commands, as DOSBox-staging does, and reads 11h with it.
     - 00h resets it and reads 00h. Every other index reads 0Ah and drops
       writes. 80h-82h are the card's, not this chip's ({!Dos_sb}).
     Reset and power-on put master, voice, MIDI and CD at 31 (0dB), as
-    DOSBox-staging's ctmixer_reset does, and the rest at the Guide's
-    defaults: line and microphone 0, 3Ch 1Fh, 3Dh 15h, 3Eh 0Bh, the tone
-    registers 80h, the others 0. The Guide's 24 (-14dB) for master, voice
+    DOSBox-staging's ctmixer_reset does, the stereo switch off, and the
+    rest at the Guide's defaults: line and microphone 0, 3Ch 1Fh, 3Dh
+    15h, 3Eh 0Bh, the tone registers 80h, the others 0. The Guide's 24 (-14dB) for master, voice
     and MIDI would play a game that never sets the mixer 28dB below the
     SB 2.0. *)
 

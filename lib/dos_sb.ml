@@ -420,7 +420,8 @@ let blaster = function
   | Sb16 -> "A220 I7 D1 H5 T6"
 
 (* The SB 2.0 has no mixer. *)
-let mixer t = match t.card with Sb2_dsp -> None | Sb_pro2_dsp p -> Some p.mixer | Sb16_dsp s -> Some s.mixer16
+let mixer t =
+  match t.card with Sb2_dsp -> None | Sb_pro2_dsp p -> Some p.mixer | Sb16_dsp s -> Some s.mixer16
 
 let dac_gains t =
   match mixer t with Some m -> Dos_sb_mixer.dac_gains m | None -> (gain_unity, gain_unity)

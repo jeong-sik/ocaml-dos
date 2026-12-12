@@ -145,6 +145,7 @@ let compat_pair = function
   | _ -> None
 
 let nibble = 0xF
+let left_nibble_shift = 4
 let level_of_nibble n = (n lsl 1) lor 1
 let nibble_of_level l = l lsr 1
 
@@ -216,7 +217,7 @@ let write t ~before v =
       (match compat_pair i with
        | Some (l, r) ->
          before ();
-         set_level c l (level_of_nibble ((v lsr 4) land nibble));
+         set_level c l (level_of_nibble ((v lsr left_nibble_shift) land nibble));
          set_level c r (level_of_nibble (v land nibble))
        | None ->
          if i = mic_index then begin
@@ -245,7 +246,8 @@ let read t =
        | Some reg -> regs.(slot reg) lor read_ones reg)
     | Ct1745_regs c ->
       (match compat_pair i with
-       | Some (l, r) -> (nibble_of_level (level c l) lsl 4) lor nibble_of_level (level c r)
+       | Some (l, r) ->
+         (nibble_of_level (level c l) lsl left_nibble_shift) lor nibble_of_level (level c r)
        | None ->
          if i = mic_index then mic_of_level (level c mic_level)
          else if i = output_index then volume_ones lor bit_if c.stereo_switch stereo_bit

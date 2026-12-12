@@ -508,14 +508,16 @@ let quit = "\xcd\x20"
 
 let buffer_at = 0x200
 
-(* DMA 5 reading [words] at 1000:0200 — word address 8100h, page 0 (bit
-   0 of the page is not used) — then 41h and B0h with [mode]. *)
-let play16 mode words =
+(* [prefix], then DMA 5 reading [words] at 1000:0200 — word address
+   8100h, page 0 (bit 0 of the page is not used) — then 41h and B0h with
+   [mode]. *)
+let play16 ?(prefix = "") mode words =
   let len = List.length words - 1 in
   let phys = psp + buffer_at in
   let addr = (phys lsr 1) land 0xFFFF in
   let code =
-    out_al dma2_mask 0x05 ^ out_al dma2_flip_flop 0x00 ^ out_al dma2_mode read_once
+    prefix
+    ^ out_al dma2_mask 0x05 ^ out_al dma2_flip_flop 0x00 ^ out_al dma2_mode read_once
     ^ out_al dma5_address (addr land 0xff) ^ out_al dma5_address (addr lsr 8)
     ^ out_al dma5_page ((phys lsr 16) land 0xFE)
     ^ out_al dma5_count (len land 0xff) ^ out_al dma5_count (len lsr 8)
@@ -617,7 +619,11 @@ let test_machine_volume () =
   check "the voice volume leaves FM" (l = r && Array.exists (fun v -> abs v > 1000) l)
 
 let test_snapshot_sound_off () =
-  let code = play16 (signed lor stereo) [ 0x4000; 0xC000; 0x2000; 0xE000; 0x1000 ] in
+  let code =
+    play16
+      ~prefix:(mixer 0x32 0x80 ^ mixer 0x22 0x5A ^ mixer 0x3C 0x00 ^ mixer 0x0A 0x03)
+      (signed lor stereo) [ 0x4000; 0xC000; 0x2000; 0xE000; 0x1000 ]
+  in
   let machine () =
     let m = Dos_machine.create ~sound_blaster:Dos_sb.Sb16 () in
     Dos_machine.load_com m code;
