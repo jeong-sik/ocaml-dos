@@ -166,8 +166,12 @@ let rom_with_codes code =
   | Ok t -> t
   | Error e -> failwith (R.error_message e)
 
-let wide_rom () =
-  let control = control ~map:wide_map () and pcm = pcm ~bytes:wide_pcm_bytes () in
-  match R.load ~known:(known_of ~model:Cm32l ~pcm_model:Cm32l ~map:wide_map ~control ~pcm ()) ~control ~pcm with
+(* [code] gives the PCM words as rom_with_codes does *)
+let wide_rom ?(map = wide_map) ?edit ?code () =
+  let control = control ~map ?edit () in
+  let pcm =
+    match code with Some c -> pcm_of_codes ~bytes:wide_pcm_bytes c | None -> pcm ~bytes:wide_pcm_bytes ()
+  in
+  match R.load ~known:(known_of ~model:Cm32l ~pcm_model:Cm32l ~map ~control ~pcm ()) ~control ~pcm with
   | Ok t -> t
   | Error e -> failwith (R.error_message e)

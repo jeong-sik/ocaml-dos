@@ -149,6 +149,10 @@ val timbres : t -> string
     is a copy of the partial before it. With {!Thirty} rhythm timbres, 222-251 repeat 192-221 and
     252-255 are zero. Padding is zero. *)
 
+val rhythm_timbres : t -> rhythm_count
+(** How many rhythm timbres the ROM holds. A rhythm key plays rhythm
+    timbre 0-29 or 0-63 accordingly. *)
+
 val rhythm_keys : int
 (** 85 rhythm keys, MIDI keys 24-108. *)
 
