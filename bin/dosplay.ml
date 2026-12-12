@@ -17,9 +17,9 @@ let default_fps = 30
 (* RFC 0006 의 추천 표본률. 재생기 명령에도 같은 값을 준다. *)
 let audio_rate = Dos_audio.opl2_rate
 
-(* 재생기가 못 따라올 때 들고 있는 표본: 0.25초. 넘치면 오래된 것부터
+(* 재생기가 못 따라올 때 들고 있는 프레임: 0.25초. 넘치면 오래된 것부터
    버린다. 소리가 화면보다 이만큼 넘게 늦지 않는다. *)
-let audio_queue_samples = audio_rate / 4
+let audio_queue_frames = audio_rate / 4
 
 (* 게스트가 벽시계보다 이만큼(초) 넘게 뒤처지면 그 빚은 버린다. 호스트가
    잠깐 멈춘 뒤 게스트를 한꺼번에 몰아 돌리지 않기 위해서다. *)
@@ -60,7 +60,10 @@ type state = {
 
 (* 기계를 바꾸면(Shift+F11) 새 기계도 소리를 낸다. 스냅숏은 표본을
    담지 않는다. *)
-let listen st = if Option.is_some st.audio then Dos_machine.start_audio st.m ~rate:audio_rate
+let listen st =
+  Option.iter
+    (fun a -> Dos_machine.start_audio ~channels:(Audio_pipe.channels a) st.m ~rate:audio_rate)
+    st.audio
 
 let pump_audio st =
   match st.audio with
@@ -198,7 +201,7 @@ let mount_dir m dir =
 let () =
   let com = ref "" and exe = ref "" and dirs = ref [] and mounts = ref [] in
   let fps = ref default_fps and mouse = ref true and state = ref "" and save_dir = ref "" in
-  let audio_cmd = ref "" and sound_blaster = ref true and cpu_mhz = ref None in
+  let audio_cmd = ref "" and stereo = ref false and sound_blaster = ref true and cpu_mhz = ref None in
   let cpu = ref None in
   let specs =
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지");
@@ -228,7 +231,10 @@ let () =
       ("--audio-cmd", Arg.Set_string audio_cmd,
        "CMD  소리(49716Hz 16비트 모노 raw)를 이 프로그램의 표준 입력으로 흘린다. \
         공백으로 나누고 셸을 거치지 않는다. 예: \"ffplay -nodisp -autoexit -f s16le \
-        -ar 49716 -ch_layout mono -\"") ]
+        -ar 49716 -ch_layout mono -\"");
+      ("--stereo", Arg.Set stereo,
+       "  --audio-cmd 에 스테레오(왼쪽·오른쪽을 번갈아 둔 16비트 raw)를 흘린다(RFC 0008). \
+        재생기에는 -ch_layout stereo 를 준다") ]
   in
   Arg.parse specs (fun a -> raise (Arg.Bad ("unexpected " ^ a)))
     "dosplay [--dir DIR] (--com PATH | --exe PATH | --state FILE) — Kitty 그래픽 터미널에서 실행, F12 로 끝";
@@ -295,7 +301,8 @@ let () =
   let audio =
     if !audio_cmd = "" then None
     else
-      match Audio_pipe.start ~cmd:!audio_cmd ~max_queue_samples:audio_queue_samples with
+      let channels = if !stereo then Dos_audio.Stereo else Dos_audio.Mono in
+      match Audio_pipe.start ~cmd:!audio_cmd ~channels ~max_queue_frames:audio_queue_frames with
       | Ok a -> Some a
       | Error e ->
         prerr_endline ("cannot start --audio-cmd: " ^ e);

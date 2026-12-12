@@ -264,15 +264,17 @@ val tick_count : t -> int
 val speaker_on : t -> bool
 (** 스피커의 게이트와 데이터가 둘 다 열렸다. *)
 
-val start_audio : t -> rate:int -> unit
+val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> unit
 (** 지금부터 PC 스피커, Sound Blaster DAC, OPL2 소리를 초당 [rate] 개의
-    표본으로 만든다(RFC 0006). 표본은 기계가 간 길을 바꾸지 않는다.
+    프레임으로 만든다(RFC 0006). [channels] 를 주지 않으면 모노다.
+    [Stereo] 면 프레임마다 왼쪽·오른쪽 표본 둘이다(RFC 0008). 표본은 기계가 간 길을 바꾸지 않는다.
     스냅숏은 표본도 OPL2 합성기의 위상·엔벨로프도 담지 않으므로 되살린 기계는
     다시 불러야 하고, 울리던 음은 다음 키온부터 다시 난다. *)
 
 val take_audio : t -> Bytes.t option
-(** 지금까지 만든 표본 가운데 아직 가져가지 않은 것. 16비트 부호 있는
-    리틀 엔디언 모노다. {!start_audio} 를 부르지 않았으면 [None] 이다. *)
+(** 지금까지 만든 프레임 가운데 아직 가져가지 않은 것. 표본은 16비트
+    부호 있는 리틀 엔디언이고, 스테레오면 왼쪽이 먼저다. {!start_audio} 를
+    부르지 않았으면 [None] 이다. *)
 
 val audio_clipped : t -> int option
 (** 16비트 범위를 넘어 자른 표본 수. 믹서가 자른 것과 OPL2 가 채널을

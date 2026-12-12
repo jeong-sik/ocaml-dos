@@ -149,7 +149,6 @@ let hex s =
 (* --audio-out 이 표본을 파일로 흘리는 간격(machine step). 표본이 메모리에
    쌓이지 않게 하는 값일 뿐 결과는 같다. *)
 let audio_flush_steps = 100_000
-let audio_sample_bytes = 2
 
 let () =
   let cpu = ref None in
@@ -162,7 +161,8 @@ let () =
   and glyph_max = ref 0 and glyph_rec = ref 0
   and mouse = ref "" and clock = ref "" and feed = ref "" in
   let scenario = ref [] and digests = ref [] and args = ref "" and cpu_mhz = ref None
-  and mpu401 = ref false and sound_blaster = ref false and audio_out = ref "" in
+  and mpu401 = ref false and sound_blaster = ref false and audio_out = ref ""
+  and stereo = ref false in
   Arg.parse
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지 실행");
       ("--exe", Arg.Set_string exe, "PATH  MZ EXE 이미지 실행");
@@ -239,7 +239,9 @@ let () =
       ("--dump", Arg.Set_string dump, "ADDR,LEN  끝난 뒤 물리 메모리 덤프");
       ("--mpu401", Arg.Set mpu401, "  330h 에 MPU-401(UART 전용)을 꽂는다. MIDI 바이트는 버린다");
       ("--audio-out", Arg.Set_string audio_out,
-       "FILE  PC 스피커 소리를 WAV(49716Hz, 16비트 모노)로 쓴다(RFC 0006)") ]
+       "FILE  소리를 WAV(49716Hz, 16비트, 기본 모노)로 쓴다(RFC 0006)");
+      ("--stereo", Arg.Set stereo,
+       "  --audio-out 의 WAV 를 스테레오(왼쪽·오른쪽)로 쓴다(RFC 0008)") ]
     (fun _ -> ())
     "dosboot — DOS 이미지 실행 하네스";
   let speed =
@@ -303,16 +305,17 @@ let () =
     if !audio_out = "" then None
     else begin
       let rate = Dos_audio.opl2_rate in
-      Dos_machine.start_audio m ~rate;
+      let channels = if !stereo then Dos_audio.Stereo else Dos_audio.Mono in
+      Dos_machine.start_audio ~channels m ~rate;
       let oc = open_out_bin !audio_out in
-      output_bytes oc (Dos_audio.wav_header ~rate ~data_bytes:0);
-      Some (oc, rate, ref 0)
+      output_bytes oc (Dos_audio.wav_header ~channels ~rate ~data_bytes:0);
+      Some (oc, channels, rate, ref 0)
     end
   in
   let flush_audio () =
     match audio with
     | None -> ()
-    | Some (oc, _, written) ->
+    | Some (oc, _, _, written) ->
       (match Dos_machine.take_audio m with
        | Some b ->
          output_bytes oc b;
@@ -399,13 +402,13 @@ let () =
   if !unserved then print_unserved ();
   (match audio with
    | None -> ()
-   | Some (oc, rate, written) ->
+   | Some (oc, channels, rate, written) ->
      flush_audio ();
      seek_out oc 0;
-     output_bytes oc (Dos_audio.wav_header ~rate ~data_bytes:!written);
+     output_bytes oc (Dos_audio.wav_header ~channels ~rate ~data_bytes:!written);
      close_out oc;
-     Printf.printf "audio %s: %d samples, clipped %d\n" !audio_out
-       (!written / audio_sample_bytes)
+     Printf.printf "audio %s: %d frames, clipped %d\n" !audio_out
+       (!written / Dos_audio.frame_bytes channels)
        (Option.value ~default:0 (Dos_machine.audio_clipped m)));
   let c = Dos_machine.cpu_of m in
   let fw, fh = Dos_machine.frame_dims m in

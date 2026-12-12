@@ -1,8 +1,10 @@
 (** Sound as PCM samples (RFC 0006). A sample is the average of the
     machine's sound level over the CPU cycles it covers: sample [i] covers
-    cycles [b i] to [b (i + 1)), where [b i = start + i * cpu_hz / rate]. A level
-    that holds over part of a sample counts by the cycles it holds, so the
-    same sequence of levels always gives the same samples, at any rate.
+    cycles [b i] to [b (i + 1)), where [b i = start + i * cpu_hz / rate].
+    A level that holds over part of a sample counts by the cycles it
+    holds, so the same sequence of levels always gives the same samples,
+    at any rate. The left and right levels are averaged apart (RFC 0008);
+    a mono sample is the average of both.
 
     The module only listens. A caller asks it to {!render} up to a cycle
     before anything that changes the level, and hands it the level as a
@@ -10,6 +12,10 @@
     machine. *)
 
 type t
+
+type channels =
+  | Mono    (** one sample a frame: the left and right sums over twice the frame's cycles *)
+  | Stereo  (** two samples a frame, left then right *)
 
 val opl2_rate : int
 (** 49716 Hz, the rate the machine's sound is taken at. The YM3812 at
@@ -24,34 +30,46 @@ val opl2_pit_ticks : int
     so the chip's 72 clocks a sample are 24 PIT ticks: [24 * speed] CPU
     cycles at any CPU speed. *)
 
-val create : cpu_hz:int -> rate:int -> start:int -> t
-(** Samples from cycle [start] on: a machine whose sound is turned on, or
+val create : channels:channels -> cpu_hz:int -> rate:int -> start:int -> t
+(** Frames from cycle [start] on: a machine whose sound is turned on, or
     restored from a snapshot, at that cycle. Raises [Invalid_argument]
-    unless [0 < rate <= cpu_hz]: every sample is then at least one cycle
+    unless [0 < rate <= cpu_hz]: every frame is then at least one cycle
     long. *)
 
-val render : t -> until:int -> (int -> int * int) -> unit
+val render : t -> until:int -> (int -> int * int * int) -> unit
 (** [render t ~until source] covers cycles {!position} to [until]. [source
-    c] is the level at cycle [c] and the first cycle after [c] at which it
-    may change: the level holds over every cycle in between. Each sample
-    whose last cycle is now covered is finished. Nothing happens when
-    [until] is not after {!position}. Raises [Invalid_argument] when the
-    source gives a next cycle that is not after [c]. *)
+    c] is the left and right levels at cycle [c] and the first cycle after
+    [c] at which either may change: both hold over every cycle in
+    between. Each frame whose last cycle is now covered is finished.
+    Nothing happens when [until] is not after {!position}. Raises
+    [Invalid_argument] when the source gives a next cycle that is not
+    after [c].
+
+    For a source whose left and right are equal, [Mono] gives the samples
+    a one-channel mixer gives. With [S] the level summed over a frame's
+    [n] cycles, [round (2S / 2n) = round (S / n)], halves away from zero
+    (RFC 0008 design note 1). A level on one side only is
+    halved in [Mono]. *)
 
 val position : t -> int
 (** The first cycle not yet covered. *)
 
 val take : t -> Bytes.t
-(** The samples finished since the last [take], signed 16-bit little
-    endian, mono. A sample past the 16-bit range is clipped. *)
+(** The frames finished since the last [take], signed 16-bit little
+    endian samples, left before right in [Stereo]. A sample past the
+    16-bit range is clipped. *)
 
 val clipped : t -> int
-(** How many samples so far were clipped. *)
+(** How many samples so far were clipped; a [Stereo] frame counts each
+    side. *)
 
-val wav_header : rate:int -> data_bytes:int -> Bytes.t
-(** The 44 bytes in front of {!take}'s samples in a WAV file: RIFF WAVE,
-    PCM, mono, 16 bits, [rate] samples a second, [data_bytes] of
-    samples. *)
+val frame_bytes : channels -> int
+(** The bytes of one frame in {!take}: 2 for [Mono], 4 for [Stereo]. *)
+
+val wav_header : channels:channels -> rate:int -> data_bytes:int -> Bytes.t
+(** The 44 bytes in front of {!take}'s frames in a WAV file: RIFF WAVE,
+    PCM, 1 or 2 channels, 16 bits, [rate] frames a second, [data_bytes]
+    of frames. *)
 
 (** {1 Sources} *)
 
@@ -61,7 +79,8 @@ val speaker_high : int
     other sources of RFC 0006. *)
 
 val speaker : Dos_pit.t -> data:bool -> speed:int -> int -> int * int
-(** The PC speaker as a source. Its cone follows the AND of port 61h bit 1
+(** The PC speaker's level at a cycle and its next change. The caller
+    puts the level on both sides of its {!render} source. Its cone follows the AND of port 61h bit 1
     ([data]) and the OUT of PIT channel 2 ([pit]) (DOSBox-staging
     intel8255.cpp). [speed] is the CPU cycles per PIT tick. Between two
     writes to ports 42h, 43h (channel 2) and 61h the level only changes
