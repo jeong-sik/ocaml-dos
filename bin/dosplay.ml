@@ -56,13 +56,14 @@ type state = {
   mutable unmapped : int;
   mutable guest_cycles : int;  (** 돌린 CPU 사이클의 합 *)
   audio : Audio_pipe.t option;  (** [--audio-cmd] *)
+  midi : Midi_synth.device option;  (** [--midi] *)
 }
 
 (* 기계를 바꾸면(Shift+F11) 새 기계도 소리를 낸다. 스냅숏은 표본을
    담지 않는다. *)
 let listen st =
   Option.iter
-    (fun a -> Dos_machine.start_audio ~channels:(Audio_pipe.channels a) st.m ~rate:audio_rate)
+    (fun a -> Dos_machine.start_audio ~channels:(Audio_pipe.channels a) ?midi:st.midi st.m ~rate:audio_rate)
     st.audio
 
 let pump_audio st =
@@ -203,7 +204,7 @@ let () =
   let fps = ref default_fps and mouse = ref true and state = ref "" and save_dir = ref "" in
   let audio_cmd = ref "" and stereo = ref false and sound_blaster = ref true and cpu_mhz = ref None in
   let sb_model = ref Dos_sb.Sb2 and tandy_sound = ref false and lpt_dac = ref None and gus = ref false in
-  let cpu = ref None in
+  let cpu = ref None and midi = ref None and midi_dir = ref "" in
   let specs =
     [ ("--com", Arg.Set_string com, "PATH  COM 이미지");
       ("--exe", Arg.Set_string exe, "PATH  MZ EXE 이미지");
@@ -254,7 +255,14 @@ let () =
         -ar 49716 -ch_layout mono -\"");
       ("--stereo", Arg.Set stereo,
        "  --audio-cmd 에 스테레오(왼쪽·오른쪽을 번갈아 둔 16비트 raw)를 흘린다(RFC 0008). \
-        재생기에는 -ch_layout stereo 를 준다") ]
+        재생기에는 -ch_layout stereo 를 준다");
+      ("--midi",
+       Arg.Symbol (List.map fst Midi_data.kinds, fun s -> midi := List.assoc_opt s Midi_data.kinds),
+       "  MIDI 음원을 고른다(RFC 0009). gm 은 --midi-dir 의 .sf2 하나로 General MIDI 를, \
+        mt32 는 MT32_CONTROL.ROM·MT32_PCM.ROM(없으면 CM32L_CONTROL.ROM·CM32L_PCM.ROM)으로 \
+        MT-32 를 낸다. 330h 에 MPU-401 을 꽂고, SB 의 MIDI 도 이 음원으로 간다. --audio-cmd 가 있어야 들린다. \
+        --state 로 이어 할 때는 상태 파일의 기계에 MPU-401 이 있어야 330h 가 들린다");
+      ("--midi-dir", Arg.Set_string midi_dir, "DIR  --midi 의 음원 데이터가 든 폴더") ]
   in
   Arg.parse specs (fun a -> raise (Arg.Bad ("unexpected " ^ a)))
     "dosplay [--dir DIR] (--com PATH | --exe PATH | --state FILE) — Kitty 그래픽 터미널에서 실행, F12 로 끝";
@@ -267,6 +275,17 @@ let () =
       | Error e ->
         prerr_endline ("bad --cpu-mhz: " ^ e);
         exit 2)
+  in
+  (* 요청한 음원을 낼 수 없으면 시작하기 전에 멈춘다(RFC 0009) *)
+  let midi =
+    match Midi_data.of_flags ~known:Midi_mt32_known.roms !midi ~dir:!midi_dir with
+    | Ok (Some _) when !audio_cmd = "" ->
+      prerr_endline "--midi needs --audio-cmd: the module is heard only there";
+      exit 2
+    | Ok device -> device
+    | Error e ->
+      prerr_endline e;
+      exit 2
   in
   if not (Unix.isatty Unix.stdin && Unix.isatty Unix.stdout) then begin
     prerr_endline "dosplay needs a terminal on stdin and stdout";
@@ -290,8 +309,8 @@ let () =
        prerr_endline ("--tandy-sound: " ^ e);
        exit 2);
     let m =
-      Dos_machine.create ?model:!cpu ~speed ~tandy_sound:!tandy_sound ?lpt_dac:!lpt_dac ~gus:!gus
-        ?sound_blaster ()
+      Dos_machine.create ?model:!cpu ~speed ~mpu401:(Option.is_some midi) ~tandy_sound:!tandy_sound ?lpt_dac:!lpt_dac
+        ~gus:!gus ?sound_blaster ()
     in
     List.iter (mount_dir m) (List.rev !dirs);
     List.iter
@@ -341,7 +360,7 @@ let () =
   let st =
     { m; out = o; state_file; fps = max 1 !fps; cols = default_cols; rows = default_rows; area = None;
       tail = ""; tail_age = 0; buttons = 0; box = (0, 0); last = ""; last_digest = 0;
-      redraw = true; quit = false; unmapped = 0; guest_cycles = 0; audio }
+      redraw = true; quit = false; unmapped = 0; guest_cycles = 0; audio; midi }
   in
   listen st;
   watch_signals ();

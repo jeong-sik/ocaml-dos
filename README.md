@@ -291,8 +291,9 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
   C 를 읽고, INT 15h 83h·86h 의 남은 시간을 줄이고, 두 칩에 EOI 를 보낸다
   (71h-77h 는 EOI 만). 시각·RAM 쓰기는 버린다
 - **MPU-401**(`dosboot --mpu401`, 기본은 뺌): 330h·331h 의 UART 전용
-  카드(Sound Blaster 16 의 종류). 리셋(FFh)과 UART 모드(3Fh)에 FEh 로 답하고,
-  MIDI 바이트는 버린다. intelligent 모드 명령에는 답하지 않는다
+  카드(Sound Blaster 16 의 종류). 리셋(FFh)과 UART 모드(3Fh)에 FEh 로 답한다.
+  MIDI 바이트는 `--midi` 음원이 듣고, 음원이 없으면 버린다. intelligent 모드
+  명령에는 답하지 않는다
 - **Tandy·PCjr 3음**(`--tandy-sound`, 기본은 뺌, RFC 0008): C0h·C1h 에 쓴
   바이트가 SN76496 의 톤 셋·잡음 하나·감쇠 넷을 정한다. 읽기는 FFh 다. 기계
   정체성(F000:FFFE)은 그대로라, 설치 프로그램에서 Tandy 소리를 고르는 게임만
@@ -588,6 +589,15 @@ WAV(49716Hz, 16비트 모노)로 쓴다(RFC 0006). `--stereo` 를 함께 주면 
 audio /tmp/tone.wav: 20491 samples, clipped 0
 ```
 
+`--midi gm|mt32` 는 MIDI 음원을 고르고 330h 에 MPU-401 을 꽂는다(RFC 0009).
+`--midi-dir DIR` 이 음원 데이터가 든 폴더다. gm 은 폴더의 `.sf2` 하나를 읽고,
+둘 이상이면 이름을 나열하고 멈춘다. mt32 는 `MT32_CONTROL.ROM`·`MT32_PCM.ROM`
+을 읽고, 그 짝이 없으면 `CM32L_CONTROL.ROM`·`CM32L_PCM.ROM` 을 읽는다. 이름의
+대소문자는 가리지 않는다. ROM 은 SHA-1 로 가려서 모르는 ROM 은 받지 않는다.
+데이터가 없거나 틀리면, 또 `--audio-out` 이 없으면 부팅 전에 멈춘다. MPU-401
+과 Sound Blaster 의 MIDI(UART 모드, 38h)가 이 음원으로 간다. 음원은 소리를 켤
+때 전원을 막 켠 상태로 시작한다.
+
 `--unserved` 는 이 기계가 받지 못한 INT 호출을 끝에 stderr 로 센다.
 `no-function` 은 호스트 서비스(21h·10h·15h·16h·1Ah·2Fh·33h)에 그 기능이 없을 때,
 `iret-stub` 은 프로그램이 부른 INT 가 ROM 의 IRET 스텁으로 갔을 때다.
@@ -663,6 +673,9 @@ dune build --root . --profile release
   SB16(16비트 표본, DMA 5)을 꽂는다. `--tandy-sound` 는 Tandy·PCjr 의 3음 칩을
   더 꽂는다(SB16 과는 함께 쓸 수 없다). `--lpt-dac covox|disney` 는 LPT1 에 Covox 나
   Disney Sound Source 를 더 꽂는다. `--gus` 는 Gravis UltraSound 를 더 꽂는다.
+- `--midi gm|mt32` 와 `--midi-dir DIR` 은 `dosboot` 와 같다. `--audio-cmd` 가
+  있어야 들린다. `--state` 로 이어 할 때는 상태 파일의 기계에 MPU-401 이 있어야
+  330h 가 들린다.
 - `--cpu 286|386` 은 CPU 모델을 고른다(`dosboot --cpu` 와 같다). 기본은 286
   이다. 386 이 필요한 게임은 `--cpu 386` 없이 시작하면 첫 386 명령에서
   `Cpu86_state.Unsupported` 예외로 죽는다. `--state` 로 이어 할 때는 상태
@@ -808,6 +821,11 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
   보낸다. SB Pro 2 는 해독 상태와 스테레오 좌우 순번을 담는다. 울리던 OPL 음은 다음
   키온부터 난다. 리듬 모드의 하이햇·스네어·심벌은 하이햇과 심벌 연산자가
   다시 키온된 뒤부터 곧은 실행과 같은 표본을 낸다.
+- MIDI 는 `--midi` 로 고른 General MIDI(SoundFont 2) 또는 MT-32 음원만 낸다
+  (RFC 0009). 음원은 스냅숏에 들지 않는다. 되살린 기계와 소리를 늦게 켠 기계의
+  음원은 그 전 바이트를 모른다. GM 은 다음 program change 까지 피아노로, MT-32
+  는 게임이 처음에 올린 음색 없이 ROM 의 음색으로 낸다. MT-32 는 실기 ROM 으로
+  확인하지 못했다.
 
 ## 구조
 
@@ -851,6 +869,7 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dosterm` (`term/`) | 터미널 바이트를 키·마우스 사건으로, 프레임을 Kitty 그래픽 이스케이프로. `dosplay` 가 쓴다 |
 | `Dos_core_identity` | 이 빌드가 어떤 코어인지 — `lib/` 소스의 digest 를 빌드가 계산해 넣는다 (`ocaml-dos.core-identity`) |
 | `Dos_scenario` | 코어 밖 하네스(`harness/`, `ocaml-dos.harness`). 화면 영역 digest 를 기다리고 키를 하나씩 넣는 시나리오를 돌린다 |
+| `Midi_data` | 코어 밖 하네스. `--midi`·`--midi-dir` 가 고른 음원 데이터(`.sf2` 하나, MT-32 ROM 짝)를 폴더에서 찾아 읽는다 |
 
 어떤 커밋의 digest 인지 알고 싶으면 그 커밋을 받아 `dune build` 하고
 `_build/default/lib/identity/dos_core_identity.ml` 을 보면 된다. 소스가
