@@ -71,9 +71,31 @@ let test_snapshot () =
       done;
       checki "every register comes back" !bad 0)
 
+(* RFC 0008 stage 2b: an OPL3 keeps a second bank at 100h-1F5h; an OPL2
+   has none, and neither keeps F6h-FFh of a bank. *)
+let test_banks () =
+  (* never 0, so a dropped write shows *)
+  let value reg = ((reg * 7) land 0xFF) lor 1 in
+  let opl2 = Dos_opl.create () and opl3 = Dos_opl.create ~chip:Dos_opl.Opl3 () in
+  List.iter
+    (fun reg ->
+      Dos_opl.write opl2 reg (value reg);
+      Dos_opl.write opl3 reg (value reg))
+    [ 0x0F5; 0x0F6; 0x100; 0x104; 0x105; 0x1F5; 0x1F6; 0x200 ];
+  List.iter
+    (fun (reg, want2, want3) ->
+      checki (Printf.sprintf "OPL2 register %03Xh" reg) (Dos_opl.register opl2 reg) want2;
+      checki (Printf.sprintf "OPL3 register %03Xh" reg) (Dos_opl.register opl3 reg) want3)
+    [ (0x0F5, value 0x0F5, value 0x0F5); (0x0F6, 0, 0); (0x100, 0, value 0x100);
+      (0x104, 0, value 0x104); (0x105, 0, value 0x105); (0x1F5, 0, value 0x1F5); (0x1F6, 0, 0);
+      (0x200, 0, 0) ];
+  (* the second bank is its own: 105h does not land on 05h *)
+  checki "OPL3 register 005h" (Dos_opl.register opl3 0x005) 0
+
 let () =
   test_ports ();
   test_snapshot ();
+  test_banks ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;
     exit 1

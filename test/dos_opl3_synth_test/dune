@@ -1,0 +1,3 @@
+(test
+ (name dos_opl3_synth_test)
+ (libraries dosmachine))

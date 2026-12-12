@@ -4,6 +4,19 @@
     scaling of rate and level, tremolo and vibrato, and the rhythm mode's
     five drums. CSM speech mode is not made.
 
+    Given an OPL3's register file ({!Dos_opl.chip}), the YMF262 (RFC
+    0008): 36 operators in 18 channels, the second nine from the second
+    bank. Its waveform select is always on. In OPL3 mode (105h bit 0)
+    E0h-F5h pick one of eight waveforms, and C0h bits 4 and 5 send a
+    channel to output A (left) and B (right); outside it there are four
+    waveforms and every channel goes to both outputs. 104h bits 0-5 join
+    channels 0+3, 1+4, 2+5, 9+12, 10+13, 11+14 into 4-operator channels
+    in either mode: the first channel's A0h and B0h play and key all four
+    operators, and the second channel's C0h bits route them. Writing 104h
+    or 105h starts and stops no note. Outputs C and D (C0h bits 6 and 7)
+    are not wired on the cards this machine has. Everything else
+    (envelope, LFOs, rhythm, noise) is the OPL2's.
+
     Everything is integers in the chip's own units (see {!Dos_opl_tables}):
     a phase of 2^19 a turn whose top 10 bits pick a point of the
     waveform, attenuations added as logarithms and turned into a level
@@ -50,15 +63,22 @@ val sample : t -> unit
 (** Makes the next sample (one every 72 clocks of the chip, 49715.92 a
     second) and moves every phase, envelope and LFO on by one sample. *)
 
-val output : t -> int
-(** The last sample: the sum of the channels as the chip sends it to its
-    DAC, a 16-bit value in the DAC's floating-point steps (a 10-bit
-    mantissa with its sign and a 3-bit exponent, manual 3-4). One channel
-    at full volume swings about +-4084. 0 before the first {!sample}. *)
+val output : t -> int * int
+(** The last sample, left and right: the sum of the channels as the chip
+    sends it to its DAC. One channel at full volume swings about +-4084,
+    on the OPL3 as on the OPL2; ymfm's YMF262 counts twice that, so its
+    outputs reach the 16-bit edge with half as many channels.
+    (0, 0) before the first {!sample}.
+
+    An OPL2 has one output: both values are the same 16-bit sum in the
+    DAC's floating-point steps (a 10-bit mantissa with its sign and a
+    3-bit exponent, manual 3-4). An OPL3's outputs A and B are each held
+    in the 16-bit range, without those steps: its YAC512 DAC takes 16
+    bits. *)
 
 val clipped : t -> int
 (** How many samples went past the 16-bit range and were held at its
-    edge. *)
+    edge; an OPL3 counts each output. *)
 
 type operator = Modulator | Carrier
 (** The two operators of a channel: the first, at the channel's register
@@ -67,4 +87,4 @@ type operator = Modulator | Carrier
 val envelope : t -> channel:int -> operator -> int option
 (** The envelope of the operator, in steps of 0.1875 dB: 0 is full volume,
     511 silent. Without total level, key scaling or tremolo. [None] when
-    [channel] is not 0-8. *)
+    [channel] is not 0-8 (0-17 on an OPL3). *)

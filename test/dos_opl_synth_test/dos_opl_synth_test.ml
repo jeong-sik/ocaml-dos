@@ -27,10 +27,11 @@ let synth ?(tick = 0) writes =
   List.iter write writes;
   (s, write)
 
+(* an OPL2's one output *)
 let run s n =
   Array.init n (fun _ ->
       S.sample s;
-      S.output s)
+      fst (S.output s))
 
 (* ---------- tables ---------- *)
 
