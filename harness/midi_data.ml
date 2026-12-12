@@ -31,17 +31,22 @@ let ( let* ) = Result.bind
 
 (* A name that starts with a dot is hidden: macOS leaves ._bank.sf2
    beside bank.sf2 on a FAT disk, and it is no second bank. Folders do
-   not count either. *)
+   not count either. A name the system cannot look at, such as a link to
+   nothing, makes the folder unreadable: the message names it. *)
 let hidden name = String.length name > 0 && name.[0] = '.'
 
 let entries dir =
+  let keep files n =
+    let* files = files in
+    if hidden n then Ok files
+    else
+      match Sys.is_regular_file (Filename.concat dir n) with
+      | true -> Ok (n :: files)
+      | false -> Ok files
+      | exception Sys_error reason -> Error (Unreadable reason)
+  in
   match Sys.readdir dir with
-  | names ->
-    Ok
-      (List.sort compare
-         (List.filter
-            (fun n -> (not (hidden n)) && Sys.is_regular_file (Filename.concat dir n))
-            (Array.to_list names)))
+  | names -> Result.map (List.sort compare) (Array.fold_left keep (Ok []) names)
   | exception Sys_error reason -> Error (Unreadable reason)
 
 let read path =

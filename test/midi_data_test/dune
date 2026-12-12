@@ -5,4 +5,4 @@
 
 (test
  (name midi_data_test)
- (libraries dosharness midi_synth))
+ (libraries dosharness midi_synth unix))

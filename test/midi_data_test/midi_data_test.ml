@@ -102,7 +102,11 @@ let test_mt32 () =
   check "no folder"
     (match D.load ~known D.Mt32 ~dir:(Filename.concat (Filename.get_temp_dir_name ()) "midi_data_test_none") with
      | Error (D.Unreadable _) -> true
-     | Ok _ | Error _ -> false)
+     | Ok _ | Error _ -> false);
+  with_folder mt32_pair (fun dir ->
+      Unix.symlink "nowhere" (Filename.concat dir "lost.rom");
+      check "a link to nothing: the folder unreadable"
+        (match D.load ~known D.Mt32 ~dir with Error (D.Unreadable _) -> true | Ok _ | Error _ -> false))
 
 let test_flags () =
   check "the values" (List.map fst D.kinds = [ "gm"; "mt32" ]);
