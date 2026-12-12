@@ -1,0 +1,8 @@
+; The SoundFont and ROM builders of the MIDI tests, copied at build time.
+(copy_files# ../midi_gm_test/sf2_builder.ml)
+
+(copy_files# ../midi_mt32_test/mt32_rom_builder.ml)
+
+(test
+ (name midi_settings_test)
+ (libraries dosmachine midi_settings midi_synth))

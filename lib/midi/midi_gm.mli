@@ -38,8 +38,13 @@ val voices : int
 val pairs_per_note : int
 (** 65536. *)
 
-val create : rate:int -> Midi_sf2.t -> t
-(** [rate] samples a second; [Invalid_argument] unless it is above 0. *)
+val create : rate:int -> ?settings:Midi_gm_settings.t -> Midi_sf2.t -> t
+(** [rate] samples a second, silent, from [settings] (taken over, not
+    copied; power-on if none); [Invalid_argument] unless [rate] is above
+    0. *)
+
+val settings : t -> Midi_gm_settings.t
+(** What the messages so far left behind. *)
 
 val event : t -> Midi_parser.event -> unit
 

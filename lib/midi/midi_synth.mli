@@ -30,12 +30,22 @@ type device =
 
 type t
 
-val create : rate:int -> tick:int -> device -> t
-(** A module making [rate] samples a second, at power-on, whose first
-    sample is the [tick]th since time 0. The MT-32 puts its chip samples
-    on the grid that [tick] gives; General MIDI counts every time from a
-    note's start and needs none. Raises [Invalid_argument] unless [rate]
-    is positive and [tick] is not negative. *)
+val kind : device -> Midi_settings.kind option
+(** The settings a device keeps; [None] for {!Silent}. *)
+
+val create : rate:int -> tick:int -> ?settings:Midi_settings.t -> device -> t
+(** A module making [rate] samples a second, silent, whose first sample
+    is the [tick]th since time 0. It starts from [settings] (taken over,
+    not copied), or at power-on; {!Silent} keeps only their parser. The
+    MT-32 puts its chip samples on the grid that [tick] gives; General
+    MIDI counts every time from a note's start and needs none. Raises
+    [Invalid_argument] unless [rate] is positive and [tick] is not
+    negative, or if [settings] are not of [device]'s {!kind}. *)
+
+val settings : t -> Midi_settings.t option
+(** What the bytes so far left behind, shared with the module; [None]
+    for {!Silent}. An MT-32 has not yet applied what it holds in its
+    queue. *)
 
 val rate : t -> int
 

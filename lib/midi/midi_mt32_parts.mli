@@ -20,8 +20,10 @@
 
 type t
 
-val create : Midi_mt32_rom.t -> t
-(** The device at power-on, silent. *)
+val create : ?settings:Midi_mt32_settings.t -> Midi_mt32_rom.t -> t
+(** The device, silent, from [settings] (taken over, not copied;
+    power-on if none). [Invalid_argument] if they were made with
+    another control ROM's profile. *)
 
 val memory : t -> Midi_mt32_memory.t
 

@@ -23,16 +23,37 @@ type t = {
 let sample_max = 32767
 let sample_min = -32768
 
-let create ~rate ~tick device =
+let kind = function
+  | Silent -> None
+  | General_midi _ -> Some Midi_settings.General_midi
+  | Mt32 rom -> Some (Midi_settings.Mt32 (Midi_mt32_rom.profile rom))
+
+let another_kind () = invalid_arg "Midi_synth.create: the settings are of another device"
+
+let create ~rate ~tick ?settings device =
   if rate <= 0 then invalid_arg "Midi_synth.create: rate must be positive";
   if tick < 0 then invalid_arg "Midi_synth.create: tick must not be negative";
+  let parser = match settings with Some s -> Midi_settings.parser s | None -> Midi_parser.create () in
+  let held = Option.map Midi_settings.device settings in
   let engine =
-    match device with
-    | Silent -> Silent_engine
-    | General_midi bank -> Gm (Midi_gm.create ~rate bank)
-    | Mt32 rom -> La (Midi_mt32.create ~rate ~tick rom)
+    match (device, held) with
+    | Silent, _ -> Silent_engine
+    | General_midi bank, None -> Gm (Midi_gm.create ~rate bank)
+    | General_midi bank, Some (Gm s) -> Gm (Midi_gm.create ~rate ~settings:s bank)
+    | Mt32 rom, None -> La (Midi_mt32.create ~rate ~tick rom)
+    | Mt32 rom, Some (La s) ->
+      if not (Midi_mt32_profile.equal (Midi_mt32_rom.profile rom) (Midi_mt32_memory.profile (Midi_mt32_settings.memory s)))
+      then another_kind ();
+      La (Midi_mt32.create ~rate ~tick ~settings:s rom)
+    | General_midi _, Some (La _) | Mt32 _, Some (Gm _) -> another_kind ()
   in
-  { rate; parser = Midi_parser.create (); engine; left = 0; right = 0; clipped = 0 }
+  { rate; parser; engine; left = 0; right = 0; clipped = 0 }
+
+let settings t =
+  match t.engine with
+  | Silent_engine -> None
+  | Gm g -> Some (Midi_settings.assemble t.parser (Gm (Midi_gm.settings g)))
+  | La m -> Some (Midi_settings.assemble t.parser (La (Midi_mt32.settings m)))
 
 let rate t = t.rate
 let left t = t.left

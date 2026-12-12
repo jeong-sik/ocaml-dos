@@ -11,8 +11,16 @@ let rhythm_part = Mem.rhythm_part
 
 type t = { rom : Midi_mt32_rom.t; settings : S.t; voices : V.t }
 
-let create rom =
-  let settings = S.create (Midi_mt32_rom.profile rom) in
+let create ?settings rom =
+  let profile = Midi_mt32_rom.profile rom in
+  let settings =
+    match settings with
+    | None -> S.create profile
+    | Some s ->
+      if not (Midi_mt32_profile.equal (Mem.profile (S.memory s)) profile) then
+        invalid_arg "Midi_mt32_parts.create: the settings are of another control ROM";
+      s
+  in
   { rom; settings; voices = V.create (S.memory settings) }
 
 let memory t = S.memory t.settings

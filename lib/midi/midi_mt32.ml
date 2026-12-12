@@ -40,13 +40,13 @@ type t = {
 (* [x / d] rounded up; [d] is positive *)
 let ceil_div x d = if x > 0 then (x + d - 1) / d else -(-x / d)
 
-let create ~rate ~tick rom =
+let create ~rate ~tick ?settings rom =
   if rate <= 0 then invalid_arg "Midi_mt32.create: rate must be positive";
   if tick < 0 then invalid_arg "Midi_mt32.create: tick must not be negative";
   let phase = (tick mod rate * chip_rate) mod rate in
   {
     rate;
-    parts = Parts.create rom;
+    parts = Parts.create ?settings rom;
     queue = Queue.create ();
     waiting = None;
     dropped = 0;
@@ -68,6 +68,7 @@ let create ~rate ~tick rom =
 let held t = Queue.length t.queue + (match t.waiting with Some _ -> 1 | None -> 0)
 
 let event t e = if held t < queue_limit then Queue.add e t.queue else t.overflowed <- t.overflowed + 1
+let settings t = Parts.settings t.parts
 let left t = t.left
 let right t = t.right
 let dropped_bytes t = t.dropped
