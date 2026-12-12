@@ -54,8 +54,11 @@ val create :
     비디오 어댑터의 포트(시퀀서·그래픽 컨트롤러·속성·CRTC)는 [video] 로
     넘긴다. CRTC 커서 레지스터(0x0A/0x0B/0x0E/0x0F)를 쓰면 어댑터가 받은
     뒤 BDA 를 맞춘다. [sound_blaster] 가 [Some model] 이면 220h 에 그 Sound
-    Blaster({!Dos_sb})를 꽂는다 — DSP 포트를 받고, 228h·229h 를 388h·389h 의
-    OPL2 로 보낸다. 스냅숏은 모델을 바이트 하나로 담는다(0 없음, 1 SB 2.0). *)
+    Blaster({!Dos_sb})를 꽂는다 — DSP 포트를 받고, 228h·229h 를 388h·389h 로
+    보낸다. SB Pro 2 면 FM 칩이 OPL3 다. 220h-223h 를 388h-38Bh 로 보내고,
+    38Ah·38Bh 가 둘째 뱅크를 쓴다. 스냅숏은 모델을 바이트 하나로 담는다(0 없음,
+    1 SB 2.0, 2 SB Pro 2). OPL3 는 첫 뱅크 뒤에 둘째 뱅크와 주소 래치의 뱅크
+    비트를 담는다. *)
 
 val bda_page_size : int
 val bda_page_start : int
@@ -106,8 +109,10 @@ val has_mpu401 : t -> bool
 (** 330h 에 MPU-401 이 꽂혀 있는지. [BLASTER] 변수의 [P330] 을 정한다. *)
 
 val opl : t -> Dos_opl.t
-(** OPL2 의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도
-    쓴다. *)
+(** FM 칩의 음색 레지스터. 389h 로 쓴다. Sound Blaster 를 꽂으면 229h 로도
+    쓴다. SB Pro 2 의 OPL3 는 38Bh·221h·223h 로도 쓴다. 38Ah(222h)로 고른
+    주소는 OPL3 모드(105h bit 0)일 때와 105h 일 때만 둘째 뱅크다(ymfm
+    ymf262::write_address_hi). 스냅숏을 되살리면 그 SB 모델의 칩으로 바뀐다. *)
 
 val kbc : t -> Dos_kbc.t
 (** 포트 0x60·0x64 의 키보드 컨트롤러. *)
@@ -132,15 +137,17 @@ val speaker_on : t -> bool
 (** {1 Sound (RFC 0006)} *)
 
 val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> cycle:int -> unit
-(** Samples the PC speaker, the Sound Blaster's DAC and the OPL2 from
+(** Samples the PC speaker, the Sound Blaster's DACs and the FM chip from
     [cycle] on, [rate] frames a second, [Mono] unless [channels] says
     otherwise ({!Dos_audio.channels}). The port side's own time is not
     touched: a snapshot is the same with sound on or off. A port access
-    that changes the speaker, a write to 389h (229h), and a DSP change at
-    its own cycle, first turn the time before it into samples. The OPL2's
-    synthesizer starts from the registers as they are, every envelope
-    silent, its sample counter at [cycle]'s chip sample
-    ({!Dos_opl_synth.create}). *)
+    that changes the speaker, an FM data write, a mixer write and a DSP
+    change at its own cycle first turn the time before it into samples.
+    An SB Pro 2's mixer scales its DACs and the FM chip, each side by
+    its own volume times the master ({!Dos_sb.dac_gains},
+    {!Dos_sb.fm_gains}). The FM chip's synthesizer starts from the
+    registers as they are, every envelope silent, its sample counter at
+    [cycle]'s chip sample ({!Dos_opl_synth.create}). *)
 
 val take_audio : t -> cycle:int -> Bytes.t option
 (** The frames not taken yet ({!Dos_audio.take}), up to
@@ -160,4 +167,7 @@ val write_state : Dos_snap_codec.writer -> t -> unit
 
 val read_state : Dos_snap_codec.reader -> t -> unit
 (** Overwrites [t] with what {!write_state} wrote. Raises
-    [Dos_snap_codec.Invalid] on a value out of range. *)
+    [Dos_snap_codec.Invalid] on a value out of range. [t] has no sound
+    ({!start_audio} not called), as {!Dos_snapshot.restore} makes it: the
+    Sound Blaster and the FM register file are replaced by the saved
+    model's, and a running synthesizer would keep the old ones. *)

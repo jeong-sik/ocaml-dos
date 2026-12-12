@@ -24,6 +24,12 @@ let check_int name got want =
 let hz = Dos_ports.speed_hz Dos_ports.pc_speed
 let us n = n * hz / 1_000_000
 
+(* An SB 2.0 plays one DAC on both sides: its value and next change. *)
+let mono_at sb c =
+  let l, r, next = Dos_sb.output_at sb c in
+  check "an SB 2.0 plays the same on both sides" (l = r);
+  (l, next)
+
 type rig = { sb : Dos_sb.t; dma : Dos_dma.t; mem : Bytes.t; mutable now : int }
 
 let rig () =
@@ -479,7 +485,8 @@ let test_model_byte () =
       | Error (Dos_snapshot.Corrupt _) -> ()
       | Error e -> check (Printf.sprintf "model %d: %s" v (Dos_snapshot.error_to_string e)) false
       | Ok _ -> check (Printf.sprintf "model %d refused" v) false)
-    [ 2; 3; 0xFF ]
+    (* 2 is the SB Pro 2 (dos_sbpro_test); none above it is a model *)
+    [ 3; 0xFF ]
 
 (* The root environment at 0x500 with the program-name tail: the strings,
    the empty one that ends them, the word 1 and the name. *)
@@ -630,7 +637,7 @@ let decoded_more r ~per_byte count =
       let at = r.now + dt in
       ignore (advance_to r at);
       ignore (inp r status_port);
-      List.init per_byte (fun k -> fst (Dos_sb.output_at r.sb (at + (k * dt / per_byte))) + 0x80))
+      List.init per_byte (fun k -> fst (mono_at r.sb (at + (k * dt / per_byte))) + 0x80))
     (List.init count Fun.id)
 
 (* ADPCM decoding (RFC 0008). The expected values are worked by hand from
@@ -657,11 +664,11 @@ let decoded ?(speaker = true) ?(auto = false) ?(r = rig ()) ~code ~per_byte byte
       let at = r.now + dt in
       ignore (advance_to r at);
       ignore (inp r status_port);
-      let first, _ = Dos_sb.output_at r.sb at in
+      let first, _ = mono_at r.sb at in
       (* a reference byte is one value; a code byte is [per_byte] *)
       let rec codes k acc =
         let c = at + (k * dt / per_byte) in
-        let v, next = Dos_sb.output_at r.sb c in
+        let v, next = mono_at r.sb c in
         let more = k + 1 < per_byte && next <> max_int in
         if more then
           check_int (Printf.sprintf "%02Xh: code %d ends where code %d begins" code k (k + 1))
@@ -737,7 +744,7 @@ let test_adpcm_reset_holds () =
   ignore (read_answers r);
   cmd r [ 0xD1 ];
   check_int "the DAC holds the code playing at the reset"
-    (fst (Dos_sb.output_at r.sb (r.now + dt)) + 0x80) 244
+    (fst (mono_at r.sb (r.now + dt)) + 0x80) 244
 
 (* 7Dh: only the first block starts with a reference; the auto-init
    blocks after it take their first byte as codes. *)

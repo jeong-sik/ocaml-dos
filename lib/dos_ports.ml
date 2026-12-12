@@ -75,8 +75,8 @@ type opl_flag = Opl_clear | Opl_raised | Opl_masked
    여기 있다 — 기계 상태가 아니라서 스냅숏에 들지 않는다(결정할 것 4). *)
 type audio = {
   mix : Dos_audio.t;
-  fm : Dos_opl_synth.t;    (** [opl] 을 읽는 OPL2 합성기 *)
-  mutable fm_next : int;   (** OPL2 의 다음 표본이 시작하는 사이클 *)
+  fm : Dos_opl_synth.t;    (** [opl] 을 읽는 OPL2·OPL3 합성기 *)
+  mutable fm_next : int;   (** FM 칩의 다음 표본이 시작하는 사이클 *)
 }
 
 type t = {
@@ -103,15 +103,19 @@ type t = {
   mutable port_b : int;                 (** 0x61 래치 *)
   mutable mode_control : int;           (** 0x3D8 *)
   cmos : Dos_cmos.t;  (** 포트 70h·71h *)
-  (* OPL2 — 타이머 둘, 상태 포트, 음색 레지스터 *)
-  mutable opl_reg : int;                (** 0x388 로 고른 레지스터 *)
+  (* OPL2·OPL3 — 타이머 둘, 상태 포트, 음색 레지스터 *)
+  mutable opl_reg : int;
+  (** 388h·38Ah 로 고른 레지스터. OPL3 모드에서 38Ah 로 고르면, 그리고 105h 는
+      늘 둘째 뱅크다(100h-1F5h) *)
   mutable opl_t1_count : int;           (** 레지스터 02h *)
   mutable opl_t2_count : int;           (** 레지스터 03h *)
   mutable opl_t1_at : int option;       (** 다음 넘침 사이클. None 이면 멈춤 *)
   mutable opl_t2_at : int option;
   mutable opl_t1_exp : opl_flag;
   mutable opl_t2_exp : opl_flag;
-  opl : Dos_opl.t;                      (** 음색 레지스터. 02h-04h 는 위의 타이머 몫이다 *)
+  mutable opl : Dos_opl.t;
+  (** 음색 레지스터. 02h-04h 는 위의 타이머 몫이다. 칩은 SB 모델이 정해서,
+      스냅숏이 SB 를 바꾸면 같이 바뀐다 *)
   mutable mpu : Dos_mpu401.t option;    (** 330h 의 MPU-401. 스냅숏이 꽂고 뺀다 *)
   mutable audio : audio option;
 }
@@ -169,6 +173,11 @@ let channel0_after_bios () =
 let rise_cycle ~speed pit ~tick =
   Option.map (fun r -> r * speed) (Dos_pit.next_rise pit ~tick)
 
+(* SB Pro 2 의 FM 은 OPL3(YMF262)다. 카드가 없거나 SB 2.0 이면 OPL2 다. *)
+let opl_chip = function
+  | Some Dos_sb.Sb_pro2 -> Dos_opl.Opl3
+  | Some Dos_sb.Sb2 | None -> Dos_opl.Opl2
+
 let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
   let pit0 = channel0_after_bios () in
   {
@@ -199,7 +208,7 @@ let create ~speed ~mpu401 ~mem ~video ~sound_blaster ~cmos ~a20 =
     opl_t2_at = None;
     opl_t1_exp = Opl_clear;
     opl_t2_exp = Opl_clear;
-    opl = Dos_opl.create ();
+    opl = Dos_opl.create ~chip:(opl_chip sound_blaster) ();
     mpu = (if mpu401 then Some (Dos_mpu401.create ()) else None);
     audio = None;
   }
@@ -295,13 +304,19 @@ let in_blanking t =
 
 (* 상태(0x388 읽기)와 레지스터 04h 의 비트. Jeffrey S. Lee,
    "Programming the AdLib/Sound Blaster FM Music Chips" 2.0 의 표다.
-   상태의 아래 비트는 OPL2 에서 06h 다. 이 값을 06h 와 AND 해 0 이면
-   OPL3 로 본다(YMF289B 데이터시트, ModdingWiki "OPL chip" 에서 재인용).
-   DOSBox Staging opl.cpp Opl::PortRead 도 06h 를 더한다. *)
+   상태의 아래 비트는 OPL2 에서 06h, OPL3 에서 00h 다. 이 값을 06h 와
+   AND 해 0 이면 OPL3 로 본다(YMF289B 데이터시트, ModdingWiki "OPL chip"
+   에서 재인용). DOSBox Staging opl.cpp Opl::PortRead 도 OPL2 에만 06h 를
+   더하고, ymfm 의 ym3812::read_status 는 06h 를 더하고 ymf262::read_status
+   는 더하지 않는다. *)
 let opl_status_irq = 0x80
 let opl_status_t1 = 0x40
 let opl_status_t2 = 0x20
 let opl2_status_low = 0x06
+let opl3_status_low = 0x00
+
+let opl_status_low t =
+  match Dos_opl.chip t.opl with Dos_opl.Opl2 -> opl2_status_low | Dos_opl.Opl3 -> opl3_status_low
 let opl_ctl_reset = 0x80
 let opl_ctl_mask_t1 = 0x40
 let opl_ctl_mask_t2 = 0x20
@@ -393,8 +408,10 @@ let opl_status t =
     | Opl_raised -> opl_status_irq lor b
     | Opl_clear | Opl_masked -> 0
   in
-  opl2_status_low lor bit t.opl_t1_exp opl_status_t1 lor bit t.opl_t2_exp opl_status_t2
+  opl_status_low t lor bit t.opl_t1_exp opl_status_t1 lor bit t.opl_t2_exp opl_status_t2
 
+(* 타이머는 첫 뱅크의 02h-04h 다. OPL3 의 104h 는 4연산자 짝을 고르는 음색
+   레지스터다. *)
 let opl_write t v =
   opl_update t;
   match t.opl_reg with
@@ -402,6 +419,15 @@ let opl_write t v =
   | 0x03 -> t.opl_t2_count <- v
   | 0x04 -> opl_control t v
   | reg -> Dos_opl.write t.opl reg v   (* 음색 레지스터 *)
+
+(* OPL3 의 둘째 주소 포트(38Ah). OPL3 모드(105h bit 0)가 꺼져 있으면 105h
+   말고는 첫 뱅크를 고른다 — ymfm ymf262::write_address_hi 의 "tests
+   reveal that in compatibility mode, upper bit is masked except for
+   register 0x105" 다. 그래서 OPL2 처럼 쓰는 프로그램은 38Ah 로도 첫
+   뱅크를 쓴다. *)
+let opl_select_high t v =
+  let reg = Dos_opl.bank lor v in
+  t.opl_reg <- (if reg = Dos_opl.new_register || Dos_opl.opl3_mode t.opl then reg else v)
 
 let set_now t n = t.now <- n
 let palette t = t.pal
@@ -411,17 +437,27 @@ let sound_blaster t = t.sb
 let has_mpu401 t = Option.is_some t.mpu
 let opl t = t.opl
 
-(* Sound Blaster 2.0 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
-   OPL2 와 같은 칩이다(DOSBox 도 base+8 에 OPL 을 단다). *)
+(* Sound Blaster 의 FM 은 카드의 228h·229h 에도 보인다 — 388h·389h 의
+   OPL2 와 같은 칩이다(DOSBox 도 base+8 에 OPL 을 단다). SB Pro 2 는
+   220h-223h 에도 OPL3 의 네 포트를 둔다(DOSBox Staging opl.cpp 가 base 에
+   네 포트를 단다). 38Ah·38Bh 는 OPL3 에만 있다. *)
 let sb_fm_address = 0x228
 let sb_fm_data = 0x229
+let sb_pro_fm_ports = 0x220
 let opl_address = 0x388
 let opl_data = 0x389
+let opl_port_count = 4
 
 let fm_alias t p =
-  match t.sb with
+  match Option.map Dos_sb.model t.sb with
   | None -> p
-  | Some _ -> if p = sb_fm_address then opl_address else if p = sb_fm_data then opl_data else p
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2) when p = sb_fm_address -> opl_address
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2) when p = sb_fm_data -> opl_data
+  | Some Dos_sb.Sb_pro2 when p >= sb_pro_fm_ports && p < sb_pro_fm_ports + opl_port_count ->
+    opl_address + (p - sb_pro_fm_ports)
+  | Some (Dos_sb.Sb2 | Dos_sb.Sb_pro2) -> p
+
+let is_opl3 t = match Dos_opl.chip t.opl with Dos_opl.Opl3 -> true | Dos_opl.Opl2 -> false
 
 (* DSP 가 IRQ 선을 내렸는데 CPU 가 아직 요청을 안 받았으면 요청을
    거둔다(DOSBox PIC_DeActivateIRQ). 22Eh 를 읽은 뒤, 리셋·새 전송 뒤다. *)
@@ -469,38 +505,56 @@ let render_audio t ~until =
     let speaker =
       Dos_audio.speaker t.pit2 ~data:(t.port_b land speaker_data_bit <> 0) ~speed:t.speed
     in
-    (* the DSP's DAC changes where it says, and where it tells of
+    (* The mixer's gains hold over one render: a mixer write first renders
+       the time before it (Dos_sb.on_output). *)
+    let unity = (Dos_sb.gain_unity, Dos_sb.gain_unity) in
+    let (dac_gl, dac_gr), (fm_gl, fm_gr) =
+      match t.sb with
+      | None -> (unity, unity)
+      | Some sb -> (Dos_sb.dac_gains sb, Dos_sb.fm_gains sb)
+    in
+    let gain g level = level * g / Dos_sb.gain_unity in
+    (* the DSP's DACs change where they say, and where they tell of
        (on_output) *)
     let sb c =
       match t.sb with
-      | None -> (0, max_int)
+      | None -> (0, 0, max_int)
       | Some sb ->
-        let v, next = Dos_sb.output_at sb c in
-        (Dos_audio.sb_level v, next)
+        let l, r, next = Dos_sb.output_at sb c in
+        (gain dac_gl (Dos_audio.sb_level l), gain dac_gr (Dos_audio.sb_level r), next)
     in
     let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
     Dos_audio.render a.mix ~until (fun c ->
-        (* the OPL2 makes a sample at each of its ticks and holds it until
-           the next; a tick's sample sees every register written by then *)
+        (* the FM chip makes a sample at each of its ticks and holds it
+           until the next; a tick's sample sees every register written by
+           then *)
         while a.fm_next <= c do
           Dos_opl_synth.sample a.fm;
           a.fm_next <- a.fm_next + fm_cycles
         done;
-        (* the speaker and the DAC are the same on both sides *)
+        (* the speaker is the same on both sides *)
         let level, next = speaker c in
-        let dac, dac_next = sb c in
+        let dac_l, dac_r, dac_next = sb c in
         let fm_left, fm_right = Dos_opl_synth.output a.fm in
-        (level + dac + Dos_audio.fm_level fm_left, level + dac + Dos_audio.fm_level fm_right,
-         min (min next dac_next) a.fm_next))
+        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left),
+          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right),
+          min (min next dac_next) a.fm_next ))
 
 let catch_up_audio t = render_audio t ~until:t.now
 
-(* 389h 로 음색 레지스터를 바꾼 뒤 합성기에 알린다. 쓰기 앞에서 그 사이클까지
+(* 389h·38Bh 로 음색 레지스터를 바꾼 뒤 합성기에 알린다. 쓰기 앞에서 그 사이클까지
    합성해 두는 일([catch_up_audio])은 부르는 쪽이 먼저 한다. *)
 let opl_written t reg =
   match t.audio with
   | None -> ()
   | Some a -> Dos_opl_synth.written a.fm reg
+
+(* 389h(OPL3 는 38Bh 도): 고른 레지스터에 쓴다. 레지스터를 바꾸기 전에 그
+   사이클까지의 소리를 만든다(RFC 0006). *)
+let opl_data_write t v =
+  catch_up_audio t;
+  opl_write t v;
+  opl_written t t.opl_reg
 
 (* The OPL2's ticks lie on a grid from cycle 0, so where sound starts does
    not move them. [cycle] is the host's: [now] is machine state and stays
@@ -746,11 +800,9 @@ let port_out t p v =
   | 0x3D8 -> t.mode_control <- v
   | 0x3D9 -> Dos_video.set_cga_color_select t.video v
   | 0x388 -> t.opl_reg <- v              (* 레지스터 선택 *)
-  | 0x389 ->
-    (* 레지스터를 바꾸기 전에 그 사이클까지의 소리를 만든다(RFC 0006) *)
-    catch_up_audio t;
-    opl_write t v;
-    opl_written t t.opl_reg
+  | 0x389 -> opl_data_write t v
+  | 0x38A when is_opl3 t -> opl_select_high t v
+  | 0x38B when is_opl3 t -> opl_data_write t v
   | _ -> ()
   end
 
@@ -776,14 +828,20 @@ let opl_flag_of_tag = function
 (* The Sound Blaster's byte: 0 no card, then the model (RFC 0008). 0 and 1
    are the bytes the "card present" bool wrote before the models, so older
    format-45 snapshots read the same. *)
-let sb_model_r = C.range 0 1
+let sb_model_r = C.range 0 2
 
-let sb_model_byte = function None -> 0 | Some Dos_sb.Sb2 -> 1
+let sb_model_byte = function None -> 0 | Some Dos_sb.Sb2 -> 1 | Some Dos_sb.Sb_pro2 -> 2
 
 let sb_of_model_byte = function
   | 0 -> None
   | 1 -> Some Dos_sb.Sb2
+  | 2 -> Some Dos_sb.Sb_pro2
   | n -> C.fail (Printf.sprintf "Sound Blaster model %d" n)
+
+(* The OPL2's latch has always been one byte. An OPL3's latch can name the
+   second bank: its bank bit follows the second bank's registers, so a
+   snapshot taken between a 38Ah write and its 38Bh write keeps it. *)
+let opl_latch_byte = 0xFF
 
 let put_opl_at w = function
   | None -> C.put_bool w false
@@ -829,7 +887,7 @@ let write_state w t =
   put "port_b" C.byte port_b;
   put "mode_control" C.byte mode_control;
   Dos_cmos.write_state w cmos;
-  put "opl_reg" C.byte opl_reg;
+  put "opl_reg" C.byte (opl_reg land opl_latch_byte);
   put "opl_t1_count" C.byte opl_t1_count;
   put "opl_t2_count" C.byte opl_t2_count;
   put_opl_at w opl_t1_at;
@@ -837,6 +895,9 @@ let write_state w t =
   put "opl_t1_exp" opl_flag_r (opl_flag_tag opl_t1_exp);
   put "opl_t2_exp" opl_flag_r (opl_flag_tag opl_t2_exp);
   Dos_opl.write_state w opl;
+  (match Dos_opl.chip opl with
+   | Dos_opl.Opl2 -> ()
+   | Dos_opl.Opl3 -> C.put_bool w (opl_reg >= Dos_opl.bank));
   match mpu with
   | None -> C.put_bool w false
   | Some m -> C.put_bool w true; Dos_mpu401.write_state w m
@@ -857,6 +918,7 @@ let read_state r t =
         Dos_sb.read_state r s;
         s)
       (sb_of_model_byte (C.get_u8 r ~what:"Sound Blaster model" sb_model_r));
+  t.opl <- Dos_opl.create ~chip:(opl_chip (Option.map Dos_sb.model t.sb)) ();
   Dos_kbc.read_state r t.kbc ~hz:(cpu_hz t);
   (match t.a20.Dos_a20.board with
    | Dos_a20.Sixteen_megabytes -> Dos_a20.set t.a20 (C.get_bool r)
@@ -884,6 +946,9 @@ let read_state r t =
   t.opl_t1_exp <- opl_flag_of_tag (get "opl_t1_exp" opl_flag_r);
   t.opl_t2_exp <- opl_flag_of_tag (get "opl_t2_exp" opl_flag_r);
   Dos_opl.read_state r t.opl;
+  (match Dos_opl.chip t.opl with
+   | Dos_opl.Opl2 -> ()
+   | Dos_opl.Opl3 -> if C.get_bool r then t.opl_reg <- t.opl_reg lor Dos_opl.bank);
   t.mpu <-
     (if C.get_bool r then begin
        let m = Dos_mpu401.create () in

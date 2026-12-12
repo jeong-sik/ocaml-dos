@@ -279,7 +279,9 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
   OPL2(0x388/0x389) 음색 레지스터, 타이머 둘과 상태. 타이머는 레지스터
   값에서 256 까지 80µs·320µs 칸으로 세고, 마스크된 타이머는 플래그를
   세우지 않는다. 정지 상태는 06h, 타이머 1 이 넘친 뒤는 C6h 다(감지
-  루틴은 E0h 로 걸러 C0h 를 본다),
+  루틴은 E0h 로 걸러 C0h 를 본다). SB Pro 2 를 꽂으면 OPL3 다 — 상태의
+  아래 비트가 00h 다. OPL3 모드(105h bit 0)에서 38Ah 로 고른 주소는 둘째
+  뱅크(100h-1F5h)다. 모드가 꺼져 있으면 105h 말고는 첫 뱅크다,
   CMOS 시계(0x70/0x71) — INT 1Ah 와 같은 시각을 BCD 24시간 꼴로 준다.
   레지스터 B 로 이진·12시간 꼴을 고른다. 갱신 중 비트(UIP)는 초가 바뀌기
   244µs 전에 켜지고 1984µs 뒤에 꺼진다. 기본 메모리 640KB, 확장 메모리 15MB(XMS 와 같다),
@@ -304,6 +306,10 @@ INT 11h 장비 워드의 코프로세서 비트도 0 이라 게스트가 소프�
   MIDI UART 모드로 들어간다. 228h·229h 는 OPL2 다.
   DMA 입력(24h)과 E2h 는 없어서 그 명령을 쓰는 프로그램은 오지 않는 IRQ
   나 DMA 를 기다리다 멈춘다 — 그래서 기본은 카드가 없는 기계다
+- **Sound Blaster Pro 2**(`--sb-model pro2`, RFC 0008): SB 2.0 의 명령에 DSP
+  3.02, 224h·225h 의 CT1345 믹서(음성·마스터·FM 볼륨이 소리에 곱해진다), 스테레오
+  8비트 PCM(0Eh bit 1, 첫 바이트는 오른쪽), OPL3(388h-38Bh, 220h-223h, 228h·229h)를
+  더한다. `BLASTER` 는 `A220 I7 D1 T4` 다
 - **화면**: 아래 표의 모든 모드. RGB·PPM 으로 내보내고, 코드 페이지 437
   을 UTF-8 로 옮긴 텍스트도 준다
 
@@ -538,9 +544,9 @@ dune exec --root . bin/dosboot.exe -- --com KOEI.COM --mount ... --steps 0 \
 진단은 `--trace N`(N 스텝마다 CS:IP), `--int-trace`(INT 명령),
 `--dump ADDR,LEN`(메모리), `--save NAME=PATH`(게스트가 쓴 파일 꺼내기).
 `--sound-blaster` 는 카드를 꽂는다 — 게임 설정에서 Sound Blaster
-(220h, IRQ 7, DMA 1)를 고를 때 쓴다.
+(220h, IRQ 7, DMA 1)를 고를 때 쓴다. `--sb-model pro2` 는 SB Pro 2 를 꽂는다.
 
-`--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib) 소리를
+`--audio-out FILE` 은 PC 스피커, Sound Blaster DAC(8비트 PCM, ADPCM), OPL2(AdLib)·OPL3 소리를
 WAV(49716Hz, 16비트 모노)로 쓴다(RFC 0006). `--stereo` 를 함께 주면 왼쪽·오른쪽
 두 채널로 쓴다(RFC 0008). 모노 표본은 두 채널의 평균이라, 양쪽이 같은 소리는
 스테레오의 한쪽과 같은 값이다. 표본 하나는 그 구간 CPU
@@ -623,6 +629,7 @@ dune build --root . --profile release
   멈춘다(The Even More Incredible Machine 는 제목 화면 전에 멈춘다). 카드를 꽂아
   그림 색이 줄어든 게임은 229행 비교(#218)에서 없었다.
   `--state` 로 이어 할 때는 상태 파일에 든 기계를 쓰므로 이 옵션이 필요 없다.
+  `--sb-model pro2` 는 SB 2.0 대신 SB Pro 2(OPL3, 스테레오)를 꽂는다.
 - `--cpu 286|386` 은 CPU 모델을 고른다(`dosboot --cpu` 와 같다). 기본은 286
   이다. 386 이 필요한 게임은 `--cpu 386` 없이 시작하면 첫 386 명령에서
   `Cpu86_state.Unsupported` 예외로 죽는다. `--state` 로 이어 할 때는 상태
@@ -760,11 +767,12 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
   프로그램은 이 둘이 늘 일치한다.
 - 8087 코프로세서가 없다.
 - 소리는 PC 스피커, Sound Blaster 8비트 PCM(직접 DAC 10h, DMA)과 ADPCM
-  2·2.6·4비트(RFC 0008), OPL2 만 낸다(`dosboot --audio-out`, `dosplay
-  --audio-cmd`). OPL2 의 CSM 모드는 없다. DAC 값, ADPCM 해독 상태, OPL2
+  2·2.6·4비트(RFC 0008), SB Pro 2 의 스테레오 PCM, OPL2·OPL3 만 낸다(`dosboot
+  --audio-out`, `dosplay --audio-cmd`). OPL 의 CSM 모드는 없다. DAC 값과 OPL
   합성기 상태는 스냅숏에 들지 않는다. 되살린 DSP 는 80h(쉼)에서 시작한다.
-  되살린 ADPCM 흐름은 다음 참조 바이트까지 값이 어긋난다. 참조 바이트는
-  새 전송 명령(75h·77h·17h·7Dh·7Fh·1Fh)만 보낸다. 울리던 OPL2 음은 다음
+  SB 2.0 은 ADPCM 해독 상태도 담지 않아서, 되살린 ADPCM 흐름은 다음 참조
+  바이트까지 값이 어긋난다. 참조 바이트는 새 전송 명령(75h·77h·17h·7Dh·7Fh·1Fh)만
+  보낸다. SB Pro 2 는 해독 상태와 스테레오 좌우 순번을 담는다. 울리던 OPL 음은 다음
   키온부터 난다. 리듬 모드의 하이햇·스네어·심벌은 하이햇과 심벌 연산자가
   다시 키온된 뒤부터 곧은 실행과 같은 표본을 낸다.
 
@@ -778,10 +786,10 @@ DOS INT 21h AH=01/07/08, AH=0A, AH=0C의 입력 하위 기능과 console AH=3F�
 | `Dos_ports` | 하드웨어 포트 — PIT, DAC, 스피커. PIC·DMA·키보드 포트는 아래 셋에 넘긴다 |
 | `Dos_pic` | 8259 인터럽트 컨트롤러 두 개(AT 캐스케이드) — 어느 IRQ 를 언제 넣는가 |
 | `Dos_dma` | 8237 DMA 컨트롤러 — 장치가 메모리의 어느 바이트를 언제 가져가는가 |
-| `Dos_sb` | Sound Blaster 2.0 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, IRQ, DAC 값(8비트 표본, ADPCM 해독) |
-| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC·OPL2 원천, WAV 머리. 포트 42h·43h·61h·389h 접근과 DSP 출력 변화 앞에서 그때까지를 표본으로 만든다 |
-| `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4) — 기계 상태라 스냅숏에 든다 |
-| `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5) — 레지스터로 연산자 18개·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
+| `Dos_sb` | Sound Blaster 2.0·Pro 2 DSP — 포트 답, PCM·ADPCM 블록 시간, MIDI UART, IRQ, DAC 값(8비트 표본, ADPCM 해독), CT1345 믹서와 스테레오 좌우 순번 |
+| `Dos_audio` | 소리 표본(RFC 0006) — 사이클 구간의 평균값을 16비트로, 왼쪽·오른쪽 따로(RFC 0008, 모노는 평균), PC 스피커·SB DAC(SB Pro 2 는 왼쪽·오른쪽 둘)·OPL2·OPL3 원천, WAV 머리. 포트 42h·43h·61h·389h·38Bh 접근, SB Pro 2 믹서 쓰기, DSP 출력 변화 앞에서 그때까지를 표본으로 만든다. SB Pro 2 믹서의 볼륨을 DAC 와 FM 에 곱한다 |
+| `Dos_opl` | OPL2 음색 레지스터(01h·08h·20h-F5h, RFC 0006 단계 4), OPL3 는 둘째 뱅크 100h-1F5h 도(RFC 0008) — 기계 상태라 스냅숏에 든다 |
+| `Dos_opl_synth` | OPL2 합성기(RFC 0006 단계 5)와 OPL3 합성기(RFC 0008: 채널 18개, 4연산자, 파형 8개, 왼쪽·오른쪽) — 레지스터로 연산자·리듬 5음을 PIT 24틱마다 한 표본씩. 소리를 켤 때 만들고 스냅숏에 들지 않는다 |
 | `Dos_opl_tables` | OPL2 의 고정 수 — 로그 사인·지수 표, 배수, 키 스케일 레벨, 엔벨로프 속도 |
 | `Dos_kbc` | 8042 키보드 컨트롤러 — make·break 바이트를 언제 0x60 에 올리는가, 컨트롤러·키보드 명령의 답 |
 | `Dos_keymap` | BIOS 키 워드 ↔ 키·수식키 표 |

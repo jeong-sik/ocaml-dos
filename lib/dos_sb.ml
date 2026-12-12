@@ -1,5 +1,5 @@
-(* A Sound Blaster 2.0 DSP, as a DOS game probes and drives it. See
-   dos_sb.mli. *)
+(* A Sound Blaster 2.0 or Pro 2 DSP, and the Pro 2's CT1345 mixer, as a
+   DOS game probes and drives them. See dos_sb.mli. *)
 
 let reset_port = 0x226
 let read_data_port = 0x22A
@@ -31,9 +31,6 @@ let reset_port_read = 0xFF
 let default_time_constant = 0xD3
 let default_block = 0x8000
 
-(* E1h: DSP 2.01. *)
-let version_major = 0x02
-let version_minor = 0x01
 
 (* 20h: DOSBox answers 7Fh, "silent input". *)
 let adc_silence = 0x7F
@@ -210,10 +207,126 @@ type run = { values : int array; start : int; span : int }
 
 type playback = Idle | Playing of block * int (* next byte at this cycle *) | Paused of block
 
-type model = Sb2
+type model = Sb2 | Sb_pro2
+
+let model_names = [ ("2", Sb2); ("pro2", Sb_pro2) ]
+
+(* E1h: DSP 2.01 on the SB 2.0, 3.02 on the SB Pro 2 (Creative's Guide,
+   Table 6-1). *)
+let version = function Sb2 -> (0x02, 0x01) | Sb_pro2 -> (0x03, 0x02)
+
+(* ---------- CT1345 mixer (SB Pro 2) ---------- *)
+
+let mixer_index_port = 0x224
+let mixer_data_port = 0x225
+
+(* The registers of the Creative Hardware Programming Guide's Figure 4-2.
+   [mixer_regs] is the order a snapshot writes them in; [mixer_slot] is
+   where each is kept. Every use goes through [mixer_slot], so the two
+   need not agree. *)
+type mixer_reg = Voice | Mic | Input | Output | Master | Fm | Cd | Line
+
+let mixer_regs = [| Voice; Mic; Input; Output; Master; Fm; Cd; Line |]
+
+let mixer_slot = function
+  | Voice -> 0 | Mic -> 1 | Input -> 2 | Output -> 3 | Master -> 4 | Fm -> 5 | Cd -> 6 | Line -> 7
+
+let mixer_reg_of_index = function
+  | 0x04 -> Some Voice
+  | 0x0A -> Some Mic
+  | 0x0C -> Some Input
+  | 0x0E -> Some Output
+  | 0x22 -> Some Master
+  | 0x26 -> Some Fm
+  | 0x28 -> Some Cd
+  | 0x2E -> Some Line
+  | _ -> None
+
+(* Any value written to 00h resets the mixer; 00h reads 00h. *)
+let mixer_reset_index = 0x00
+let mixer_reset_read = 0x00
+
+(* An index with no register reads 0Ah and drops writes (DOSBox
+   ctmixer_read's default for an SB Pro). *)
+let mixer_unknown_read = 0x0A
+
+(* A stereo volume holds the left step in bits 7-5 and the right in bits
+   3-1. 0Eh holds the stereo switch (bit 1) and the output filter's off
+   switch (bit 5). The filters are kept and read back; they do not change
+   the sound. *)
+let volume_bits = 0xEE
+let stereo_bit = 0x02
+let output_filter_off_bit = 0x20
+let output_bits = stereo_bit lor output_filter_off_bit
+let mic_bits = 0x06
+let all_bits = 0xFF
+
+(* What a register keeps of a write, and the bits that read 1 whatever was
+   written, as DOSBox reads them back: bits 4 and 0 of a volume and of
+   0Eh; 0Ah the two bits of its level; 0Ch the whole byte. *)
+let kept = function
+  | Voice | Master | Fm | Cd | Line -> volume_bits
+  | Output -> output_bits
+  | Mic -> mic_bits
+  | Input -> all_bits
+
+let volume_ones = 0x11
+
+let read_ones = function
+  | Voice | Master | Fm | Cd | Line | Output -> volume_ones
+  | Mic | Input -> 0
+
+(* After a write to 00h, and at power-on: the Guide's defaults (0: mono,
+   filters on, microphone input, line and microphone at -46dB), except
+   that voice, master, FM and CD start at step 7 (0dB) as DOSBox's
+   ctmixer_reset sets them. The Guide's step 4 (-11dB) for voice, master
+   and FM would play a game that never sets the mixer 22dB below the SB
+   2.0. *)
+let reset_value = function
+  | Voice | Master | Fm | Cd -> volume_bits
+  | Mic | Input | Output | Line -> 0
+
+(* Step n of a volume: -(7 - n) x 11/3 dB for n = 1..7, -46dB for 0 (the
+   Guide: 0 to 7 is -46dB to 0dB, step 4 is -11dB), as round(4096 x
+   10^(dB/20)). *)
+let step_gain_bits = 12
+let step_gains = [| 21; 325; 496; 757; 1154; 1761; 2686; 4096 |]
+let gain_unity = 1 lsl (2 * step_gain_bits)
+let step_mask = 0x7
+let left_step v = (v lsr 5) land step_mask
+let right_step v = (v lsr 1) land step_mask
+
+type side = Left | Right
+
+let other = function Left -> Right | Right -> Left
+
+(* What the SB Pro 2 adds to the SB 2.0: the mixer, and the side the next
+   stereo byte goes to. [fresh] holds from a reset until the DSP takes its
+   first DMA byte. *)
+type pro = {
+  mutable index : int;            (* 224h *)
+  regs : int array;               (* by [mixer_slot], each within [kept] *)
+  mutable next_side : side;
+  mutable fresh : bool;
+}
+
+type card = Sb2_dsp | Sb_pro2_dsp of pro
+
+let reset_mixer p = Array.iter (fun reg -> p.regs.(mixer_slot reg) <- reset_value reg) mixer_regs
+
+let new_pro () =
+  let p = { index = 0; regs = Array.make (Array.length mixer_regs) 0; next_side = Right; fresh = true } in
+  reset_mixer p;
+  p
+
+let stereo p = p.regs.(mixer_slot Output) land stereo_bit <> 0
+
+(* Where a DAC value goes: an SB 2.0, a mono transfer, a 10h byte and
+   ADPCM play on both sides. *)
+type route = Both | One of side
 
 type t = {
-  model : model;
+  card : card;
   mutable reset : reset;
   mutable answers : int list;          (* oldest first *)
   mutable last_answer : int;
@@ -226,7 +339,8 @@ type t = {
   mutable speaker : bool;
   mutable test_register : int;
   mutable uart : bool;                 (* MIDI UART: 22Ch bytes are MIDI out *)
-  mutable dac : run;                   (* what the DAC plays, 8-bit unsigned *)
+  mutable dac_left : run;              (* what each DAC plays, 8-bit unsigned *)
+  mutable dac_right : run;
   mutable reference : int;             (* the ADPCM decoder's sample, 0..255 *)
   mutable row : int;                   (* the ADPCM decoder's step row *)
   mutable before_output : int -> unit;
@@ -234,19 +348,35 @@ type t = {
      can turn the time up to it into sound (RFC 0006). *)
 }
 
+let rest_run = { values = [| dac_rest |]; start = 0; span = 0 }
+
 let create model =
-  { model; reset = Running; answers = []; last_answer = ready_byte; pending = No_command;
+  let card = match model with Sb2 -> Sb2_dsp | Sb_pro2 -> Sb_pro2_dsp (new_pro ()) in
+  { card; reset = Running; answers = []; last_answer = ready_byte; pending = No_command;
     playback = Idle; timers = []; irq_high = false; time_constant = default_time_constant;
     block_length = default_block; speaker = false; test_register = 0;
-    uart = false; dac = { values = [| dac_rest |]; start = 0; span = 0 };
+    uart = false; dac_left = rest_run; dac_right = rest_run;
     reference = dac_rest; row = 0; before_output = ignore }
 
-let model t = t.model
+let model t = match t.card with Sb2_dsp -> Sb2 | Sb_pro2_dsp _ -> Sb_pro2
 
 (* The card's resources as Creative's install program writes them: port
    220h (the ports above), IRQ 7 (Dos_pic.Sound_blaster), DMA channel 1
-   (the pull in [advance]), type 3 for the SB 2.0. *)
-let blaster = function Sb2 -> "A220 I7 D1 T3"
+   (the pull in [advance]), type 3 for the SB 2.0, 4 for the SB Pro 2. *)
+let blaster = function Sb2 -> "A220 I7 D1 T3" | Sb_pro2 -> "A220 I7 D1 T4"
+
+(* A source's volume times the master volume, left and right, out of
+   [gain_unity]. The SB 2.0 has no mixer. *)
+let gains t reg =
+  match t.card with
+  | Sb2_dsp -> (gain_unity, gain_unity)
+  | Sb_pro2_dsp p ->
+    let v = p.regs.(mixer_slot reg) and m = p.regs.(mixer_slot Master) in
+    ( step_gains.(left_step v) * step_gains.(left_step m),
+      step_gains.(right_step v) * step_gains.(right_step m) )
+
+let dac_gains t = gains t Voice
+let fm_gains t = gains t Fm
 
 let on_output t f = t.before_output <- f
 
@@ -260,26 +390,30 @@ let run_at { values; start; span } c =
   (values.(k), if k + 1 < n then begins (k + 1) else max_int)
 
 let output_at t c =
-  if not t.speaker then (0, max_int)
+  if not t.speaker then (0, 0, max_int)
   else
-    let v, next = run_at t.dac c in
-    (v - dac_rest, next)
+    let l, next_l = run_at t.dac_left c and r, next_r = run_at t.dac_right c in
+    (l - dac_rest, r - dac_rest, min next_l next_r)
 
-let play t ~at ~span values =
+let play t ~at ~span route values =
   t.before_output at;
-  t.dac <- { values; start = at; span }
+  let run = { values; start = at; span } in
+  match route with
+  | Both -> t.dac_left <- run; t.dac_right <- run
+  | One Left -> t.dac_left <- run
+  | One Right -> t.dac_right <- run
 
-let set_dac t ~at v = play t ~at ~span:0 [| v |]
+let set_dac t ~at route v = play t ~at ~span:0 route [| v |]
 
-(* A byte of the playing block at its own cycle [at], over [span] cycles:
-   an 8-bit sample, an ADPCM reference, or ADPCM codes. *)
-let take_byte t ~at ~span format ~reference v =
+(* A byte of the playing block at its own cycle [at], over [span] cycles,
+   to [route]: an 8-bit sample, an ADPCM reference, or ADPCM codes. *)
+let take_byte t ~at ~span route format ~reference v =
   match adpcm_codes format v with
-  | None -> set_dac t ~at v
+  | None -> set_dac t ~at route v
   | Some _ when reference ->
     t.reference <- v;
     t.row <- 0;
-    set_dac t ~at v
+    set_dac t ~at route v
   | Some (k, codes) ->
     let values =
       Array.map
@@ -290,7 +424,7 @@ let take_byte t ~at ~span format ~reference v =
           v)
         codes
     in
-    play t ~at ~span values
+    play t ~at ~span route values
 
 let set_speaker t ~at on =
   t.before_output at;
@@ -310,8 +444,11 @@ let add_timer t at = t.timers <- List.merge compare [ at ] t.timers
 
 (* DOSBox dsp_reset: the DSP stops and forgets; the test register stays.
    The speaker goes off (DOSBox init_speaker_state, SB Pro and before).
-   The DAC keeps the value it has now; ADPCM codes still to come in the
-   current byte do not play. *)
+   Each DAC keeps the value it has now; ADPCM codes still to come in the
+   current byte do not play. The next stereo byte goes right again, and
+   the next DMA byte is the first since a reset (DOSBox-staging dsp_reset:
+   remain_size, first_transfer). The mixer is a chip of its own and keeps
+   its registers. *)
 let reset_dsp t ~now =
   t.answers <- [];
   t.pending <- No_command;
@@ -321,10 +458,18 @@ let reset_dsp t ~now =
   t.time_constant <- default_time_constant;
   t.block_length <- default_block;
   set_speaker t ~at:now false;
-  set_dac t ~at:now (fst (run_at t.dac now));
+  t.before_output now;
+  let hold run = { values = [| fst (run_at run now) |]; start = now; span = 0 } in
+  t.dac_left <- hold t.dac_left;
+  t.dac_right <- hold t.dac_right;
   t.reference <- dac_rest;
   t.row <- 0;
-  t.uart <- false
+  t.uart <- false;
+  match t.card with
+  | Sb2_dsp -> ()
+  | Sb_pro2_dsp p ->
+    p.next_side <- Right;
+    p.fresh <- true
 
 (* A new transfer drops an unacknowledged IRQ (DOSBox dsp_do_dma_transfer). *)
 let start_single t ~hz ~now format length ~reference =
@@ -349,7 +494,7 @@ let start_auto t ~hz ~now format ~reference =
 
 let run t ~hz ~now req =
   match req with
-  | Direct_dac v -> set_dac t ~at:now v
+  | Direct_dac v -> set_dac t ~at:now Both v
   | Unmodelled -> ()
   | Dma_once (format, length, reference) -> start_single t ~hz ~now format length ~reference
   | High_speed_once -> start_single t ~hz ~now Pcm8 t.block_length ~reference:false
@@ -377,8 +522,9 @@ let run t ~hz ~now req =
      | Idle -> ())
   | Invert v -> answer_alone t (lnot v)
   | Version ->
-    answer_alone t version_major;
-    answer t version_minor
+    let major, minor = version (model t) in
+    answer_alone t major;
+    answer t minor
   | Test_write v -> t.test_register <- v
   | Test_read -> answer_alone t t.test_register
   | Trigger_irq -> add_timer t (now + cycles_of_us ~hz trigger_delay_us)
@@ -406,11 +552,36 @@ let reset_write t ~hz ~now v =
   | Held, false -> t.reset <- Releasing (now + cycles_of_us ~hz reset_delay_us)
   | Held, true | (Running | Releasing _), false -> ()
 
+(* A volume or the stereo switch changes what the DACs and the FM chip
+   sound like from [now] on. *)
+let mixer_write t p ~now v =
+  if p.index = mixer_reset_index then begin
+    t.before_output now;
+    reset_mixer p
+  end
+  else
+    match mixer_reg_of_index p.index with
+    | None -> ()
+    | Some reg ->
+      t.before_output now;
+      p.regs.(mixer_slot reg) <- v land kept reg
+
+let mixer_read p =
+  if p.index = mixer_reset_index then mixer_reset_read
+  else
+    match mixer_reg_of_index p.index with
+    | None -> mixer_unknown_read
+    | Some reg -> p.regs.(mixer_slot reg) lor read_ones reg
+
 let port_out t ~hz ~now p v =
   let v = v land 0xFF in
   if p = reset_port then begin reset_write t ~hz ~now v; true end
   else if p = write_port then begin write t ~hz ~now v; true end
-  else false
+  else
+    match t.card with
+    | Sb_pro2_dsp m when p = mixer_index_port -> m.index <- v; true
+    | Sb_pro2_dsp m when p = mixer_data_port -> mixer_write t m ~now v; true
+    | Sb2_dsp | Sb_pro2_dsp _ -> false
 
 let read_data t =
   match t.answers with
@@ -434,7 +605,11 @@ let port_in t p =
   else if p = read_data_port then Some (read_data t)
   else if p = write_port then Some (write_status t)
   else if p = read_status_port then Some (read_status t)
-  else None
+  else
+    match t.card with
+    | Sb_pro2_dsp m when p = mixer_index_port -> Some m.index
+    | Sb_pro2_dsp m when p = mixer_data_port -> Some (mixer_read m)
+    | Sb2_dsp | Sb_pro2_dsp _ -> None
 
 let irq_line t = t.irq_high
 
@@ -443,6 +618,31 @@ let due_at t =
   let timer = match t.timers with at :: _ -> at | [] -> max_int in
   let byte = match t.playback with Playing (_, next) -> next | Idle | Paused _ -> max_int in
   min reset (min timer byte)
+
+(* Where the DMA byte of block [b] goes; [None] drops it. On an SB Pro 2
+   with the stereo switch on, 8-bit samples go right, left, right, ...: the
+   side moves on with every such byte, across blocks, and only a reset
+   sends it back to the right (DOSBox-staging: a frame's first byte is its
+   right sample, and remain_size carries an odd byte into the next
+   transfer). The first DMA byte after a reset is dropped and moves no
+   side when its block is one byte long and the switch is on
+   (DOSBox-staging first_transfer, issue 2942). The switch is read at each
+   byte, so writing 0Eh during a block takes effect at its next byte.
+   ADPCM plays on both sides, as DOSBox-staging's decode_adpcm_dma does. *)
+let route_of t b =
+  match t.card with
+  | Sb2_dsp -> Some Both
+  | Sb_pro2_dsp p ->
+    let first = p.fresh in
+    p.fresh <- false;
+    (match b.format with
+     | Adpcm4 | Adpcm26 | Adpcm2 -> Some Both
+     | Pcm8 when not (stereo p) -> Some Both
+     | Pcm8 when first && b.left = 1 -> None
+     | Pcm8 ->
+       let side = p.next_side in
+       p.next_side <- other side;
+       Some (One side))
 
 (* What plays after a block: the single block queued behind it, another
    auto-init block, or nothing. *)
@@ -482,10 +682,10 @@ let advance t ~hz ~now ~dma ~mem =
          (* The byte goes to the DAC at its own time: an 8-bit sample at
             once, ADPCM codes one after another over the byte's time. *)
          let span = byte_cycles t ~hz b.format in
-         (match pulled with
-          | Dos_dma.Byte { value; _ } ->
-            take_byte t ~at:next ~span b.format ~reference:b.reference value
-          | Dos_dma.No_data _ | Dos_dma.Masked -> ());
+         (match pulled, route_of t b with
+          | Dos_dma.Byte { value; _ }, Some route ->
+            take_byte t ~at:next ~span route b.format ~reference:b.reference value
+          | Dos_dma.Byte _, None | (Dos_dma.No_data _ | Dos_dma.Masked), _ -> ());
          (* The next byte's time is its own block's byte time. *)
          let left = b.left - 1 in
          if left > 0 then t.playback <- Playing ({ b with left; reference = false }, next + span)
@@ -581,15 +781,69 @@ let get_pending r =
      | Ready _ | Needs_one _ -> bad ())
 let playback_tag = C.range 0 2
 
+(* ---------- the SB Pro 2's record (RFC 0008) ---------- *)
+
+let side_r = C.range 0 1
+let side_index = function Right -> 0 | Left -> 1
+
+let side_of_index = function
+  | 0 -> Right
+  | 1 -> Left
+  | n -> C.fail (Printf.sprintf "SB stereo side %d" n)
+
+let row_r = C.range 0 (List.fold_left (fun m k -> max m (k.rows - 1)) 0 [ adpcm4; adpcm26; adpcm2 ])
+
+(* After the SB 2.0 record: the mixer, the stereo side, the first-byte
+   mark, and the ADPCM decoder with the reference marks of the playing
+   and the queued block. The decoder runs whether or not sound is on, so
+   these bytes are the same either way. *)
+let put_pro w { index; regs; next_side; fresh } ~reference ~row playback =
+  C.put_u8 w ~what:"SB mixer index" C.byte index;
+  Array.iter (fun reg -> C.put_u8 w ~what:"SB mixer register" C.byte regs.(mixer_slot reg)) mixer_regs;
+  C.put_u8 w ~what:"SB stereo side" side_r (side_index next_side);
+  C.put_bool w fresh;
+  C.put_u8 w ~what:"SB ADPCM reference" C.byte reference;
+  C.put_u8 w ~what:"SB ADPCM row" row_r row;
+  match playback with
+  | Idle -> ()
+  | Playing (b, _) | Paused b ->
+    C.put_bool w b.reference;
+    Option.iter (fun q -> C.put_bool w q.q_reference) b.queued
+
+let read_pro r t p =
+  p.index <- C.get_u8 r ~what:"SB mixer index" C.byte;
+  Array.iter
+    (fun reg ->
+      let v = C.get_u8 r ~what:"SB mixer register" C.byte in
+      if v land lnot (kept reg) <> 0 then C.fail "SB mixer register holds bits it does not keep";
+      p.regs.(mixer_slot reg) <- v)
+    mixer_regs;
+  p.next_side <- side_of_index (C.get_u8 r ~what:"SB stereo side" side_r);
+  p.fresh <- C.get_bool r;
+  t.reference <- C.get_u8 r ~what:"SB ADPCM reference" C.byte;
+  t.row <- C.get_u8 r ~what:"SB ADPCM row" row_r;
+  let marked b =
+    let reference = C.get_bool r in
+    let queued = Option.map (fun q -> { q with q_reference = C.get_bool r }) b.queued in
+    { b with reference; queued }
+  in
+  t.playback <-
+    (match t.playback with
+     | Idle -> Idle
+     | Playing (b, next) -> Playing (marked b, next)
+     | Paused b -> Paused (marked b))
+
 (* The full pattern fails the build when a field is added, until the
    snapshot carries it. *)
 let write_state w
-    { model = _ (* Dos_ports writes it ahead of this record *);
-      reset; answers; last_answer; pending; playback; timers; irq_high; time_constant;
+    { card; reset; answers; last_answer; pending; playback; timers; irq_high; time_constant;
       block_length; speaker; test_register; uart;
-      dac = _; reference = _; row = _
-      (* sound, not machine state: a restored DSP starts at rest, its
-         ADPCM decoder at 80h in the first row *);
+      dac_left = _; dac_right = _
+      (* sound, not machine state: a restored DSP starts at rest *);
+      reference; row
+      (* the SB Pro 2's record carries the ADPCM decoder; the SB 2.0's
+         keeps its bytes, and its restored decoder starts at 80h in the
+         first row *);
       before_output = _ } =
   (match reset with
    | Running -> C.put w ~what:"SB reset" reset_tag 0
@@ -611,7 +865,10 @@ let write_state w
   C.put w ~what:"SB block length" block_r block_length;
   C.put_bool w speaker;
   C.put w ~what:"SB test register" C.byte test_register;
-  C.put_bool w uart
+  C.put_bool w uart;
+  match card with
+  | Sb2_dsp -> ()
+  | Sb_pro2_dsp p -> put_pro w p ~reference ~row playback
 
 let read_state r t =
   t.reset <-
@@ -635,4 +892,7 @@ let read_state r t =
   t.block_length <- C.get r ~what:"SB block length" block_r;
   t.speaker <- C.get_bool r;
   t.test_register <- C.get r ~what:"SB test register" C.byte;
-  t.uart <- C.get_bool r
+  t.uart <- C.get_bool r;
+  match t.card with
+  | Sb2_dsp -> ()
+  | Sb_pro2_dsp p -> read_pro r t p
