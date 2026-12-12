@@ -30,7 +30,7 @@ let mono_at sb c =
   check "an SB 2.0 plays the same on both sides" (l = r);
   (l, next)
 
-type rig = { sb : Dos_sb.t; dma : Dos_dma.t; mem : Bytes.t; mutable now : int }
+type rig = { sb : Dos_sb.t; dma : Dos_dma.byte Dos_dma.t; mem : Bytes.t; mutable now : int }
 
 let rig () =
   { sb = Dos_sb.create Dos_sb.Sb2; dma = Dos_dma.create (); mem = Bytes.make 0x100000 '\000'; now = 1_000 }

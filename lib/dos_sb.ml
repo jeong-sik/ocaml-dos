@@ -678,14 +678,14 @@ let advance t ~hz ~now ~dma ~mem =
          (* The DSP holds its request until the channel opens; the next
             byte goes the moment it does, not in a burst for the wait. *)
          t.playback <- Playing (b, now)
-       | (Dos_dma.Byte _ | Dos_dma.No_data _) as pulled ->
+       | (Dos_dma.Data _ | Dos_dma.No_data _) as pulled ->
          (* The byte goes to the DAC at its own time: an 8-bit sample at
             once, ADPCM codes one after another over the byte's time. *)
          let span = byte_cycles t ~hz b.format in
          (match pulled, route_of t b with
-          | Dos_dma.Byte { value; _ }, Some route ->
+          | Dos_dma.Data { value; _ }, Some route ->
             take_byte t ~at:next ~span route b.format ~reference:b.reference value
-          | Dos_dma.Byte _, None | (Dos_dma.No_data _ | Dos_dma.Masked), _ -> ());
+          | Dos_dma.Data _, None | (Dos_dma.No_data _ | Dos_dma.Masked), _ -> ());
          (* The next byte's time is its own block's byte time. *)
          let left = b.left - 1 in
          if left > 0 then t.playback <- Playing ({ b with left; reference = false }, next + span)

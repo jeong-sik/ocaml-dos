@@ -88,7 +88,7 @@ type t = {
   pit0 : Dos_pit.t;                     (** PIT 채널 0 — OUT 상승이 IRQ0 *)
   mutable irq0_at : int option;         (** 다음 OUT0 상승의 CPU 사이클 *)
   pic : Dos_pic.t;
-  dma : Dos_dma.t;                      (** 포트 00h-0Fh 와 페이지 레지스터 *)
+  dma : Dos_dma.byte Dos_dma.t;         (** 포트 00h-0Fh 와 페이지 레지스터 *)
   mutable sb : Dos_sb.t option;         (** 220h 의 Sound Blaster. 스냅숏이 꽂고 뺀다 *)
   kbc : Dos_kbc.t;                      (** 포트 0x60·0x64 *)
   a20 : Dos_a20.t;                      (** 8042 와 포트 0x92 가 함께 움직이는 A20 게이트 *)

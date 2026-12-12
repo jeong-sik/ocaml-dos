@@ -68,7 +68,7 @@ let setup m ~page ~addr ~mode:md bytes =
 
 let expect_byte name got want ~terminal =
   match got with
-  | Dos_dma.Byte b ->
+  | Dos_dma.Data b ->
     check_int (name ^ " value") b.value want;
     check (name ^ " terminal") (b.terminal = terminal)
   | Dos_dma.Masked -> check (name ^ ": masked") false
@@ -150,7 +150,7 @@ let test_verify () =
   setup m ~page:0 ~addr:0x500 ~mode:verify_once "v";
   (match pull m Dos_dma.Channel1 with
    | Dos_dma.No_data { terminal } -> check "verify reaches TC" terminal
-   | Dos_dma.Byte _ | Dos_dma.Masked -> check "verify moves no data" false);
+   | Dos_dma.Data _ | Dos_dma.Masked -> check "verify moves no data" false);
   check_int "verify still counts" (read16 m ch1_count) 0xFFFF
 
 let test_masks () =
