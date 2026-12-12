@@ -12,7 +12,7 @@ let check name ok =
 module S = Midi_synth
 
 let test_silent () =
-  let s = S.create ~rate:49716 S.Silent in
+  let s = S.create ~rate:49716 ~tick:0 S.Silent in
   check "rate" (S.rate s = 49716);
   check "0 before the first sample" (S.left s = 0 && S.right s = 0 && S.mono s = 0);
   (* a note on, a program change, a GM System On and a long note *)
@@ -25,9 +25,12 @@ let test_silent () =
   check "silent" (!loud = 0);
   check "nothing clipped" (S.clipped s = 0);
   check "a zero rate is refused"
-    (match S.create ~rate:0 S.Silent with exception Invalid_argument _ -> true | _ -> false);
+    (match S.create ~rate:0 ~tick:0 S.Silent with exception Invalid_argument _ -> true | _ -> false);
+  check "a negative tick is refused"
+    (match S.create ~rate:49716 ~tick:(-1) S.Silent with exception Invalid_argument _ -> true | _ -> false);
+  check "no MT-32 counts" (S.dropped_bytes s = 0 && S.overflowed s = 0);
   (* the bytes reach the parser: a cut-off and an oversize message count *)
-  let s = S.create ~rate:49716 S.Silent in
+  let s = S.create ~rate:49716 ~tick:0 S.Silent in
   List.iter (S.byte s) [ 0xF0; 0x41; 0x90; 60; 1 ];
   check "a cut-off system exclusive is counted" (S.dropped_sysex s = 1);
   S.byte s 0xF0;

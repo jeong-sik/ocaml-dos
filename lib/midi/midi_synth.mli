@@ -1,30 +1,40 @@
 (** A MIDI sound module (RFC 0009): MIDI bytes in, PCM samples out, one
     sample at a time.
 
-    {b Time.} {!sample} makes the next sample. A byte given to {!byte}
-    takes effect from the next sample on, so a byte's time is the number
-    of samples made before it: the same bytes between the same samples
-    always give the same samples. Nothing here reads a clock.
+    {b Time.} {!sample} makes the next sample. A byte's time is the
+    number of samples made before it ({!byte}): the same bytes between
+    the same samples always give the same samples. Nothing here reads a
+    clock. General MIDI acts on a message from the next sample on. The
+    MT-32 plays messages at its own 32000 Hz samples, one a sample, on a
+    grid from time 0 ({!create}'s [tick]); at a higher rate a message
+    may wait a sample or more ({!Midi_mt32.render}).
 
     {b Output.} Each sample has a left and a right value, panned linearly:
     a voice of level [v] at pan [p] (0 left .. 1 right) gives [v * (1 - p)]
     left and [v * p] right. {!mono} is their sum, the voices' levels
     whatever their pan. All three are clipped to 16 bits; {!clipped}
     counts the samples where any of them was. The devices that make
-    sound are {!General_midi} and, with RFC 0009's later stages, the MT-32;
-    {!Silent} is always 0. *)
+    sound are {!General_midi} and {!Mt32}; {!Silent} is always 0. *)
 
 type device =
   | Silent
       (** No sound data: bytes are read and dropped, every sample is 0. *)
   | General_midi of Midi_sf2.t
       (** General MIDI from a SoundFont 2 bank ({!Midi_gm}). *)
+  | Mt32 of Midi_mt32_rom.t
+      (** A Roland MT-32 or CM-32L from its ROMs ({!Midi_mt32}). Its pan
+          is the device's (RFC 0009) and half its partials mix with their
+          sign turned over, so the linear pan above does not hold for
+          it. *)
 
 type t
 
-val create : rate:int -> device -> t
-(** A module making [rate] samples a second, at power-on. Raises
-    [Invalid_argument] unless [rate] is positive. *)
+val create : rate:int -> tick:int -> device -> t
+(** A module making [rate] samples a second, at power-on, whose first
+    sample is the [tick]th since time 0. The MT-32 puts its chip samples
+    on the grid that [tick] gives; General MIDI counts every time from a
+    note's start and needs none. Raises [Invalid_argument] unless [rate]
+    is positive and [tick] is not negative. *)
 
 val rate : t -> int
 
@@ -44,3 +54,12 @@ val clipped : t -> int
 
 val dropped_sysex : t -> int
 (** System exclusive messages too long to read ({!Midi_parser.sysex_limit}). *)
+
+val dropped_bytes : t -> int
+(** System exclusive data bytes the MT-32 wrote nowhere, on its display
+    area or on no area ({!Midi_mt32.dropped_bytes}); 0 for the other
+    devices. *)
+
+val overflowed : t -> int
+(** MIDI messages the MT-32 dropped because its queue was full
+    ({!Midi_mt32.overflowed}); 0 for the other devices. *)
