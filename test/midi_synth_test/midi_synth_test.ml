@@ -28,17 +28,17 @@ let test_silent () =
     (match S.create ~rate:0 ~tick:0 S.Silent with exception Invalid_argument _ -> true | _ -> false);
   check "a negative tick is refused"
     (match S.create ~rate:49716 ~tick:(-1) S.Silent with exception Invalid_argument _ -> true | _ -> false);
-  check "no MT-32 counts" (S.dropped_bytes s = 0 && S.overflowed s = 0);
+  check "no MT-32 counts" ((S.dropped s).data_bytes = 0 && (S.dropped s).queue_full = 0);
   (* the bytes reach the parser: a cut-off and an oversize message count *)
   let s = S.create ~rate:49716 ~tick:0 S.Silent in
   List.iter (S.byte s) [ 0xF0; 0x41; 0x90; 60; 1 ];
-  check "a cut-off system exclusive is counted" (S.dropped_sysex s = 1);
+  check "a cut-off system exclusive is counted" ((S.dropped s).sysex = 1);
   S.byte s 0xF0;
   for _ = 0 to Midi_parser.sysex_limit do
     S.byte s 0
   done;
   S.byte s 0xF7;
-  check "an oversize one too" (S.dropped_sysex s = 2);
+  check "an oversize one too" ((S.dropped s).sysex = 2);
   check "a byte past 255 is refused" (match S.byte s 256 with exception Invalid_argument _ -> true | () -> false)
 
 let () =

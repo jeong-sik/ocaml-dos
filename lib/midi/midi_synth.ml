@@ -59,9 +59,15 @@ let rate t = t.rate
 let left t = t.left
 let right t = t.right
 let clipped t = t.clipped
-let dropped_sysex t = Midi_parser.dropped_sysex t.parser
-let dropped_bytes t = match t.engine with Silent_engine | Gm _ -> 0 | La m -> Midi_mt32.dropped_bytes m
-let overflowed t = match t.engine with Silent_engine | Gm _ -> 0 | La m -> Midi_mt32.overflowed m
+type dropped = { sysex : int; data_bytes : int; queue_full : int }
+
+let dropped t =
+  let data_bytes, queue_full =
+    match t.engine with
+    | Silent_engine | Gm _ -> (0, 0)
+    | La m -> (Midi_mt32.dropped_bytes m, Midi_mt32.overflowed m)
+  in
+  { sysex = Midi_parser.dropped_sysex t.parser; data_bytes; queue_full }
 
 let deliver t e = match t.engine with Silent_engine -> () | Gm g -> Midi_gm.event g e | La m -> Midi_mt32.event m e
 

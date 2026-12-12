@@ -593,6 +593,7 @@ let take_audio t = Dos_ports.take_audio t.ports ~cycle:(Cpu86.cycles t.cpu)
 let midi_kind t = Option.map Midi_settings.kind (Dos_ports.midi_settings t.ports)
 
 let audio_clipped t = Dos_ports.audio_clipped t.ports
+let midi_dropped t = Dos_ports.midi_dropped t.ports
 let video_mode t = Dos_video.mode t.video
 let screen_digest t = Dos_video.screen_digest t.video
 

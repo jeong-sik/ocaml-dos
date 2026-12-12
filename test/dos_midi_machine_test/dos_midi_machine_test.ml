@@ -109,6 +109,22 @@ let test_paths () =
   run m (setup Mpu @ sends Mpu ~cycle:tick_cycle note_on);
   check "sound off: no samples" (Dos_ports.take_audio (ports m) ~cycle:until = None)
 
+(* ---------- what the module drops ---------- *)
+
+(* A system exclusive message cut off by a note-on, and three bytes for
+   the MT-32's display, which keeps none *)
+let cut_off = [ 0xF0; 0x41; 0x91; 60; 1 ]
+let display = [ 0xF0; 0x41; 0x10; 0x16; 0x12; 0x20; 0x00; 0x00; 65; 66; 67; (128 - ((0x20 + 65 + 66 + 67) mod 128)) mod 128; 0xF7 ]
+
+let test_dropped () =
+  let m = machine ~midi:mt32 Mpu in
+  check "sound off: no MIDI counts" (Dos_machine.midi_dropped m = None);
+  Dos_ports.start_audio ~midi:mt32 (ports m) ~rate ~cycle:0;
+  run m (setup Mpu @ sends Mpu ~cycle:tick_cycle (cut_off @ display));
+  ignore (take m ~cycle:until);
+  check "the module's drops reach the machine"
+    (Dos_machine.midi_dropped m = Some { S.sysex = 1; data_bytes = 3; queue_full = 0 })
+
 (* ---------- a late start ---------- *)
 
 let test_late_start ~midi ~on ~off name =
@@ -187,6 +203,7 @@ let test_program () =
 
 let () =
   test_paths ();
+  test_dropped ();
   test_late_start ~midi:gm ~on:note_on ~off:note_off "GM";
   test_late_start ~midi:mt32 ~on:mt32_note_on ~off:mt32_note_off "MT-32";
   test_program ();

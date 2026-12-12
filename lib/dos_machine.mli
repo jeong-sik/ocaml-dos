@@ -327,6 +327,11 @@ val audio_clipped : t -> int option
 (** 16비트 범위를 넘어 자른 표본 수. 믹서가 자른 것과 OPL2 가 채널을
     더하다 자른 것을 합한다. *)
 
+val midi_dropped : t -> Midi_synth.dropped option
+(** MIDI 음원이 내지 못한 것(RFC 0009): 끊기거나 너무 긴 SysEx, MT-32 가
+    아무 데도 쓰지 않은 SysEx 데이터 바이트, MT-32 의 사건 줄이 차서 버린
+    메시지. 소리를 켜지 않았으면 [None]. *)
+
 val free_paras : t -> int
 (** INT 21h AH=48h 이 지금 줄 수 있는 가장 큰 덩어리. *)
 

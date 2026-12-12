@@ -459,7 +459,11 @@ let () =
      close_out oc;
      Printf.printf "audio %s: %d frames, clipped %d\n" !audio_out
        (!written / Dos_audio.frame_bytes channels)
-       (Option.value ~default:0 (Dos_machine.audio_clipped m)));
+       (Option.value ~default:0 (Dos_machine.audio_clipped m));
+     match (midi, Dos_machine.midi_dropped m) with
+     | Some _, Some d ->
+       Printf.printf "midi dropped: sysex %d, data bytes %d, queue full %d\n" d.sysex d.data_bytes d.queue_full
+     | None, (Some _ | None) | Some _, None -> ());
   let c = Dos_machine.cpu_of m in
   let fw, fh = Dos_machine.frame_dims m in
   Printf.printf "mode=%02xh frame=%dx%d\n%!" (Dos_machine.video_mode m) fw fh;

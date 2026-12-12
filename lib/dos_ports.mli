@@ -258,6 +258,10 @@ val audio_clipped : t -> int option
     OPL2's own (its channels summed past 16 bits) and the MIDI module's
     ({!Midi_synth.clipped}). *)
 
+val midi_dropped : t -> Midi_synth.dropped option
+(** What the MIDI module did not play ({!Midi_synth.dropped}); [None]
+    when {!start_audio} was not called. *)
+
 (** {1 Snapshot} *)
 
 val write_state : Dos_snap_codec.writer -> t -> unit

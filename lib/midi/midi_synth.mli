@@ -62,14 +62,19 @@ val right : t -> int
 val clipped : t -> int
 (** Samples so far with a value past the 16-bit range. *)
 
-val dropped_sysex : t -> int
-(** System exclusive messages too long to read ({!Midi_parser.sysex_limit}). *)
+type dropped = {
+  sysex : int;
+      (** system exclusive messages cut off or too long to read
+          ({!Midi_parser.dropped_sysex}), those before the module started
+          included when it started from settings *)
+  data_bytes : int;
+      (** system exclusive data bytes the MT-32 wrote nowhere, on its
+          display area or on no area ({!Midi_mt32.dropped_bytes}); 0 for
+          the other devices *)
+  queue_full : int;
+      (** messages the MT-32 dropped because its queue was full
+          ({!Midi_mt32.overflowed}); 0 for the other devices *)
+}
 
-val dropped_bytes : t -> int
-(** System exclusive data bytes the MT-32 wrote nowhere, on its display
-    area or on no area ({!Midi_mt32.dropped_bytes}); 0 for the other
-    devices. *)
-
-val overflowed : t -> int
-(** MIDI messages the MT-32 dropped because its queue was full
-    ({!Midi_mt32.overflowed}); 0 for the other devices. *)
+val dropped : t -> dropped
+(** What the module did not play so far. *)

@@ -247,9 +247,10 @@ let through_synth () =
   check "bytes reach the device" (got = out d n);
   checki "nothing clipped" (Midi_synth.clipped s) 0;
   let counted = synth ([ sysex 0x200000 [ 1; 2 ] ] @ List.init 1100 (fun _ -> P.Control { channel = 1; controller = 3; value = 0 })) in
-  check "the MT-32's counts" (Midi_synth.dropped_bytes counted = 0 && Midi_synth.overflowed counted = 78);
+  let dropped () = Midi_synth.dropped counted in
+  check "the MT-32's counts" ((dropped ()).data_bytes = 0 && (dropped ()).queue_full = 78);
   ignore (sample counted);
-  checki "display bytes" (Midi_synth.dropped_bytes counted) 2;
+  checki "display bytes" (dropped ()).data_bytes 2;
   let flat = Array.concat (Array.to_list (Array.map (fun (l, r) -> [| l; r |]) got)) in
   check "something sounds" (Array.exists (( <> ) 0) flat);
   (* The samples of this script, as an arm64 host made them. Synthesis

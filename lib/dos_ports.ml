@@ -795,6 +795,8 @@ let take_audio t ~cycle =
 let audio_clipped t =
   Option.map (fun a -> Dos_audio.clipped a.mix + Dos_opl_synth.clipped a.fm + Midi_synth.clipped a.midi) t.audio
 
+let midi_dropped t = Option.map (fun a -> Midi_synth.dropped a.midi) t.audio
+
 (* 채널 0 에 사건(제어 워드, 카운트 쓰기)이 있으면 다음 상승을 다시 잡는다. *)
 let pit0_changed t = t.irq0_at <- rise_cycle ~speed:t.speed t.pit0 ~tick:(pit_tick t)
 
