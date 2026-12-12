@@ -29,8 +29,8 @@ val create :
     IBM PC 의 4.77MHz 다.
 
     640KB 기계. [mpu401] 이면(기본 아님) 330h 에 UART 전용 MPU-401 을
-    꽂는다([Dos_mpu401]). MIDI 바이트는 버린다 — 소리 장치가 없다. 기본으로
-    꺼 둔다. 카드를 찾은 게임이 intelligent 모드 명령을 쓰면, 이 카드는
+    꽂는다([Dos_mpu401]). MIDI 바이트는 {!start_audio} 에 준 음원이 듣는다.
+    소리를 켜지 않았으면 버린다. 기본으로 꺼 둔다. 카드를 찾은 게임이 intelligent 모드 명령을 쓰면, 이 카드는
     답하지 않으므로 그 게임은 답을 기다린다.
 
     [sound_blaster] 를 주면(기본 아님) 220h·IRQ 7·DMA 1 에 그 Sound Blaster 를
@@ -291,12 +291,18 @@ val tick_count : t -> int
 val speaker_on : t -> bool
 (** 스피커의 게이트와 데이터가 둘 다 열렸다. *)
 
-val start_audio : ?channels:Dos_audio.channels -> t -> rate:int -> unit
+val start_audio :
+  ?channels:Dos_audio.channels -> ?midi:Midi_synth.device -> t -> rate:int -> unit
 (** 지금부터 PC 스피커, Sound Blaster DAC, OPL2 소리를 초당 [rate] 개의
     프레임으로 만든다(RFC 0006). [channels] 를 주지 않으면 모노다.
     [Stereo] 면 프레임마다 왼쪽·오른쪽 표본 둘이다(RFC 0008). 표본은 기계가 간 길을 바꾸지 않는다.
     스냅숏은 표본도 OPL2 합성기의 위상·엔벨로프도 담지 않으므로 되살린 기계는
-    다시 불러야 하고, 울리던 음은 다음 키온부터 다시 난다. *)
+    다시 불러야 하고, 울리던 음은 다음 키온부터 다시 난다.
+
+    MPU-401 과 DSP 가 보낸 MIDI 바이트는 [midi] 음원이 소리로 바꾼다(RFC 0009,
+    {!Dos_ports.start_audio}). 주지 않으면 {!Midi_synth.Silent} 라 소리가 없다.
+    음원은 전원을 막 켠 상태로 시작한다. 그 전에 나간 바이트(게임이 처음에
+    올린 MT-32 음색)를 모르고, 스냅숏에도 들지 않는다. *)
 
 val take_audio : t -> Bytes.t option
 (** 지금까지 만든 프레임 가운데 아직 가져가지 않은 것. 표본은 16비트

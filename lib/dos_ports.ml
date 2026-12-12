@@ -87,6 +87,9 @@ type audio = {
       ({!Dos_gus.sound_register}) *)
   mutable gus_level : (int * int) option;
   (** 사본의 지금 레벨. 프레임, 다시 베끼기, DRAM 쓰기가 지운다 *)
+  midi : Midi_synth.t;
+  (** MPU-401 과 DSP 가 보낸 MIDI 바이트를 듣는 음원(RFC 0009). FM 칩의
+      틱마다 표본을 하나 만든다 *)
 }
 
 type t = {
@@ -662,9 +665,11 @@ let render_audio t ~until =
     Dos_audio.render a.mix ~until (fun c ->
         (* the FM chip makes a sample at each of its ticks and holds it
            until the next; a tick's sample sees every register written by
-           then *)
+           then. The MIDI module samples on the same ticks and hears the
+           bytes sent by then. *)
         while a.fm_next <= c do
           Dos_opl_synth.sample a.fm;
+          Midi_synth.sample a.midi;
           a.fm_next <- a.fm_next + fm_cycles
         done;
         (* the speaker is the same on both sides *)
@@ -675,11 +680,22 @@ let render_audio t ~until =
         let lpt_level, lpt_next = lpt c in
         let gus_l, gus_r, gus_next = gus c in
         let both = psg_level + lpt_level in
-        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + both + gus_l,
-          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + both + gus_r,
+        let midi_l = Dos_audio.midi_level (Midi_synth.left a.midi)
+        and midi_r = Dos_audio.midi_level (Midi_synth.right a.midi) in
+        ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + both + gus_l + midi_l,
+          level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + both + gus_r + midi_r,
           min (min (min (min (min next dac_next) a.fm_next) psg_next) lpt_next) gus_next ))
 
 let catch_up_audio t = render_audio t ~until:t.now
+
+(* A MIDI byte from 330h or the DSP: the sound up to now first, then the
+   module hears it (RFC 0009). With sound off it ends here. *)
+let midi_byte t b =
+  match t.audio with
+  | None -> ()
+  | Some a ->
+    catch_up_audio t;
+    Midi_synth.byte a.midi b
 
 (* 389h·38Bh 로 음색 레지스터를 바꾼 뒤 합성기에 알린다. 쓰기 앞에서 그 사이클까지
    합성해 두는 일([catch_up_audio])은 부르는 쪽이 먼저 한다. *)
@@ -698,7 +714,7 @@ let opl_data_write t v =
 (* The OPL2's ticks lie on a grid from cycle 0, so where sound starts does
    not move them. [cycle] is the host's: [now] is machine state and stays
    as the last step left it. *)
-let start_audio ?(channels = Dos_audio.Mono) t ~rate ~cycle =
+let start_audio ?(channels = Dos_audio.Mono) ?(midi = Midi_synth.Silent) t ~rate ~cycle =
   let fm_cycles = Dos_audio.opl2_pit_ticks * t.speed in
   (* The Tandy chip's copy is pulled to [cycle] by arithmetic; the chip
      itself stays where its last write left it. *)
@@ -717,9 +733,11 @@ let start_audio ?(channels = Dos_audio.Mono) t ~rate ~cycle =
       psg = Option.map psg t.tandy;
       lpt_copy = Option.map lpt t.lpt;
       gus_copy = Option.map (fun g -> Dos_gus.listen g ~hz:(cpu_hz t) ~cycle) t.gus;
-      gus_level = None }
+      gus_level = None;
+      midi = Midi_synth.create ~rate:Dos_audio.opl2_rate ~tick:(cycle / fm_cycles) midi }
   in
   t.audio <- Some a;
+  Option.iter (fun sb -> Dos_sb.on_midi sb (midi_byte t)) t.sb;
   (* The GUS's DMA and the DSP's bytes both run by themselves, and each
      makes the sound up to its own cycle before it changes: the GUS's
      events due by a DSP change run first, so neither renders past an
@@ -748,8 +766,10 @@ let take_audio t ~cycle =
     render_audio t ~until;
     Some (Dos_audio.take a.mix)
 
-(* the mixer's clips and the OPL2's own, at its 16-bit accumulator *)
-let audio_clipped t = Option.map (fun a -> Dos_audio.clipped a.mix + Dos_opl_synth.clipped a.fm) t.audio
+(* the mixer's clips, the OPL2's own at its 16-bit accumulator and the
+   MIDI module's *)
+let audio_clipped t =
+  Option.map (fun a -> Dos_audio.clipped a.mix + Dos_opl_synth.clipped a.fm + Midi_synth.clipped a.midi) t.audio
 
 (* 채널 0 에 사건(제어 워드, 카운트 쓰기)이 있으면 다음 상승을 다시 잡는다. *)
 let pit0_changed t = t.irq0_at <- rise_cycle ~speed:t.speed t.pit0 ~tick:(pit_tick t)
@@ -808,14 +828,15 @@ let mpu_port_in t p =
   | None -> None
   | Some mpu -> Dos_mpu401.port_in mpu p
 
-(* 이 기계에는 MIDI 장치가 없다. MIDI 바이트는 여기서 버린다. 330h·331h
+(* MIDI 바이트는 소리를 켰을 때 MIDI 음원으로 간다([midi_byte]). 330h·331h
    는 아래 [port_out] 의 다른 장치가 받지 않는다. *)
 let mpu_port_out t p v =
   match t.mpu with
   | None -> ()
   | Some mpu ->
     (match Dos_mpu401.port_out mpu p v with
-     | None | Some (Dos_mpu401.Taken | Dos_mpu401.Midi_out _) -> ())
+     | Some (Dos_mpu401.Midi_out b) -> midi_byte t b
+     | None | Some Dos_mpu401.Taken -> ())
 
 (* C0h·C1h: the Tandy chip takes every byte at its tick (RFC 0008).
    The sound so far is made first; then the listener's copy starts again

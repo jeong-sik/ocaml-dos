@@ -12,4 +12,4 @@
  ; Every module of this directory except cpu86core's, so a new dos_* module
  ; does not edit this file. A new cpu86_* module goes in both lists.
  (modules :standard \ cpu86 cpu86_state cpu86_segment cpu86_fault cpu86_decode cpu86_interrupt cpu86_alu cpu86_bcd cpu86_string cpu86_flow32 cpu86_system cpu86_protected cpu86_exec32 cpu86_exec0f cpu86_exec)
- (libraries cpu86core dos_core_identity))
+ (libraries cpu86core dos_core_identity midi_synth))
