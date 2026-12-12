@@ -97,6 +97,16 @@ type patch = {
   pan : int;  (** 0-14, right to left *)
 }
 
+val part_count : int
+(** 9: parts 0-7 play melodies, part 8 is the rhythm part. *)
+
+val rhythm_part : int
+(** 8. *)
+
+val bank_m : int
+(** 128: timbre 128 + n is bank M's timbre n, or for n of 64 and up the
+    rhythm bank's timbre n - 64, as {!timbre} numbers them. *)
+
 val patch : t -> part:int -> patch
 (** The patch temp of part 0-8 as it is now. *)
 
@@ -106,8 +116,8 @@ type drum = {
   drum_pan : int;  (** 0-14, right to left *)
 }
 
-val drum : t -> key:int -> drum
-(** The rhythm setup of MIDI key 24-108. *)
+val drum : t -> key:int -> drum option
+(** The rhythm setup of MIDI key 24-108; [None] for any other key. *)
 
 val timbre_temp : t -> part:int -> string
 (** The {!Midi_mt32_rom.timbre_size} bytes of part 0-7's timbre. *)

@@ -3,8 +3,8 @@
 module P = Midi_mt32_partial
 
 let partial_count = 32
-let part_count = 9
-let rhythm_part = 8
+let part_count = Midi_mt32_memory.part_count
+let rhythm_part = Midi_mt32_memory.rhythm_part
 let melodic_top = 7
 
 type state = Playing | Held | Releasing
