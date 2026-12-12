@@ -155,6 +155,7 @@ type request =
   (* Bxh, Cxh: a block of this many units, once, or auto-init with this
      length as the new 48h length *)
   | Midi_uart             (* 34h, 35h: every later byte is MIDI out, until a reset *)
+  | Midi_byte of int      (* 38h: this one byte is MIDI out *)
   | Direct_adc            (* 20h *)
   | Time_constant of int  (* 40h *)
   | Output_rate of int    (* 41h, 42h: samples a second *)
@@ -220,7 +221,8 @@ let decode_common b =
   | 0xF2 -> Ready Trigger_irq
   | 0xF8 -> Ready Undocumented_zero
   | 0x24 | 0x41 | 0x42 -> Needs_two (fun _ _ -> Unmodelled)
-  | 0x38 | 0xE2 -> Needs_one (fun _ -> Unmodelled)
+  | 0x38 -> Needs_one (fun v -> Midi_byte v)
+  | 0xE2 -> Needs_one (fun _ -> Unmodelled)
   | _ -> Ready Unmodelled
 
 (* Bxh (16-bit) and Cxh (8-bit): bit 2 asks for auto-init. Bit 3 (input)
@@ -388,6 +390,8 @@ type t = {
   mutable before_output : int -> unit;
   (* Told the cycle just before [dac] or [speaker] changes, so a listener
      can turn the time up to it into sound (RFC 0006). *)
+  mutable midi_out : int -> unit;
+  (* Given each MIDI byte the DSP sends (RFC 0009). *)
 }
 
 let rest_run = { values = [| dac_rest |]; start = 0; span = 0 }
@@ -404,7 +408,7 @@ let create model =
     time_constant = default_time_constant; hertz = None;
     block_length = default_block; speaker = false; test_register = 0;
     uart = false; dac_left = rest_run; dac_right = rest_run;
-    reference = u8_center; row = 0; before_output = ignore }
+    reference = u8_center; row = 0; before_output = ignore; midi_out = ignore }
 
 let model t = match t.card with Sb2_dsp -> Sb2 | Sb_pro2_dsp _ -> Sb_pro2 | Sb16_dsp _ -> Sb16
 
@@ -430,6 +434,7 @@ let fm_gains t =
   match mixer t with Some m -> Dos_sb_mixer.fm_gains m | None -> (gain_unity, gain_unity)
 
 let on_output t f = t.before_output <- f
+let on_midi t f = t.midi_out <- f
 
 (* The value [run] plays at cycle [c] and the cycle the next one begins. *)
 let run_at { values; start; span } c =
@@ -611,6 +616,7 @@ let run t ~hz ~now req =
     t.block_length <- length;
     start_auto t ~hz ~now format ~channels ~reference:false
   | Midi_uart -> t.uart <- true
+  | Midi_byte v -> t.midi_out v
   | Direct_adc -> answer t adc_silence
   | Time_constant tc ->
     t.time_constant <- tc;
@@ -652,9 +658,9 @@ let run t ~hz ~now req =
   | Trigger_irq16 -> t.timers16 <- List.merge compare [ now ] t.timers16
   | Undocumented_zero -> answer_alone t undocumented_answer
 
-(* In UART mode the byte goes to MIDI out, which has no device here. *)
+(* In UART mode the byte goes to MIDI out. *)
 let write t ~hz ~now b =
-  if t.uart then ()
+  if t.uart then t.midi_out b
   else
   match t.pending with
   | No_command ->
@@ -1091,7 +1097,7 @@ let write_state w
       (* the SB Pro 2's and the SB16's records carry the ADPCM decoder;
          the SB 2.0's keeps its bytes, and its restored decoder starts at
          80h in the first row *);
-      before_output = _ } =
+      before_output = _; midi_out = _ } =
   let layout = layout_of card in
   let wide f = match layout with Old -> () | Wide -> f () in
   (match reset with

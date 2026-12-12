@@ -30,8 +30,9 @@
     after that block, which ends the auto-init run.
 
     {b MIDI.} 34h and 35h enter UART mode: every later byte written to
-    22Ch is MIDI out, which goes nowhere, until a reset (86Box). 38h
-    sends one byte. 36h and 37h do nothing, as in 86Box.
+    22Ch is MIDI out until a reset (86Box). 38h sends its one parameter
+    byte. Both go to the function {!on_midi} gave. 36h and 37h do
+    nothing, as in 86Box.
 
     {b IRQ.} Block ends, F2h (10µs later) and 80h (silence of length + 1
     bytes) raise it. A raise while the last one is not yet acknowledged
@@ -193,6 +194,11 @@ val on_output : t -> (int -> unit) -> unit
     new 75h, 77h, 17h, 7Dh, 7Fh or 1Fh sends. The SB Pro 2's and the
     SB16's records carry the decoder, the stereo side and the first-unit
     mark, so a restored card plays on as the saved one would. *)
+
+val on_midi : t -> (int -> unit) -> unit
+(** [on_midi t f]: [f b] runs for each MIDI byte [b] the DSP sends, as
+    the write to 22Ch that sends it runs. Until it is called the bytes
+    go nowhere. Not machine state: a restored DSP sends to nowhere. *)
 
 val gain_unity : int
 (** The gain that leaves a level as it is: 2{^24}
