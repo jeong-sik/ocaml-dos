@@ -243,7 +243,7 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
 - `?gus:true` 면 240h 에 GF1 을 꽂는다. 표본 RAM 1MB, IRQ 5(새 PIC 줄), DMA 3. 루트 환경에 `ULTRASND=240,3,3,5,5` 와 `ULTRADIR=C:\ULTRASND` 를 둔다. 게임은 이 변수로 카드를 찾는다. `C:\ULTRASND` 폴더는 만들지 않는다(「하지 않는 것」의 음색 파일).
 - 다루는 것: 2x0h 믹스 제어, 2x6h IRQ 상태, 2x8h·2x9h 타이머(AdLib 꼴), 2xBh IRQ·DMA 제어, 3x2h 음성 선택, 3x3h 레지스터 선택, 3x4h·3x5h 값, 3x7h DRAM 읽기·쓰기. 전역 레지스터 0Eh(켠 음성 수), 41h-49h(DMA, 엿보기 주소, 타이머), 4Ch(리셋), 8Fh(음성 IRQ). 음성 레지스터 00h-0Dh.
 - 음성: 시작·끝·현재 주소(정수 20비트 + 분수 9비트), 주파수 제어, 8·16비트, 반복·양방향·역방향, 끝 IRQ. 볼륨: 12비트 로그 볼륨, 램프(속도·시작·끝), 램프 IRQ. 팬 16단계.
-- GF1 은 켠 음성 수 n(14-32)에 따라 617400/n Hz 로 돈다(14개면 44.1kHz). 한 프레임마다 모든 음성이 한 걸음 간다. 프레임 격자는 0Eh 를 쓴 사이클에서 새 간격으로 다시 놓인다. 그 사이클은 기계 상태다.
+- GF1 은 켠 음성 수 n(14-32)에 따라 617400/n Hz 로 돈다(14개면 44.1kHz). 한 프레임마다 모든 음성이 한 걸음 간다. 프레임 격자는 GF1 이 리셋에서 풀린 사이클과, 0Eh 가 음성 수를 바꾼 사이클에서 새 간격으로 다시 놓인다. 같은 수를 다시 쓰면 격자는 그대로다(DOSBox-staging). 그 사이클은 기계 상태다.
 - DMA 업로드는 41h 로 시작하고 DMA 3 에서 바이트를 가져온다. 바이트 간격은 41h 의 속도 비트가 정한다. 끝나면 IRQ 를 낸다.
 - 장치 규칙(6a). 근거는 Gravis *UltraSound SDK* 2.10(1993) 2장이다. SDK 가 말하지 않는 곳은 DOSBox-staging(동작만 읽음)이나 MAME 을 따르고 어느 쪽인지 적는다.
   - 레지스터는 3X5 쓰기 때 써진다. 3X4 바이트는 붙잡아 두었다가 3X5 와 함께 쓴다. 3X3 쓰기는 붙잡은 바이트를 비운다(DOSBox-staging). 8비트 레지스터는 높은 바이트다. 3X4 읽기는 낮은 바이트, 3X5 읽기는 높은 바이트다. 8비트 레지스터의 3X4 읽기는 0 이다(DOSBox-staging, MAME 은 FFh).
@@ -263,6 +263,22 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
   - 카드에서 PC 로 가는 DMA(41h bit 1)는 주소와 카운트만 움직인다. `Dos_dma` 에 장치→메모리 쓰기가 없다.
   - 2XA, 2XB(IRQ·DMA 래치), 2XF, 3X0·3X1(MIDI), 3X6 은 받지 않는다. 카드는 래치 값과 상관없이 IRQ 5, DMA 3 이다.
   - 장치 기록은 레지스터, 두 타이머와 DMA 의 시작 사이클과 지난 칸 수, DRAM 1MB 다. 기계 시각 뒤에 시작했거나 기계 시각을 넘어 센 기록은 6c 의 스냅숏이 거절한다(`Dos_gus.in_time`). 그 검사는 사이클이 아니라 센 수로 견준다. 만든 기록의 큰 수가 사이클로 바뀌며 넘치지 않는다. 어느 원천도 세우지 않는 2X6 비트는 읽을 때 거절한다.
+- 장치 규칙(6b). 근거는 6a 와 같다. 음성 하나는 `Dos_gus_voice` 다.
+  - 음성마다 셈이 둘이다: 파형 위치와 볼륨. 둘 다 1/512 단위로 센다. 파형 위치는 주소 20비트에 분수 9비트, 볼륨은 12비트에 분수 9비트다. 위치 레지스터의 상위 워드는 bit 12-0 만 받고, 하위 워드는 통째로 받는다(DOSBox-staging; MAME 은 상위 워드도 통째로).
+  - 프레임마다 bit 0·1 이 모두 0 인 셈이 증분만큼 간다. 앞의 한계에 닿거나 넘으면 bit 5 일 때 표시를 세운다. 그다음 bit 3 이면 넘친 만큼을 더해 반대쪽 한계에서 다시 간다. bit 4 면 그 한계에서 방향을 바꿔 넘친 만큼 되돌아간다. 둘 다 아니면 한계에 멈추고 bit 0 을 세운다. 이 동작은 DOSBox-staging `Voice::IncrementCtrlPos` 와 같다(GPL, 동작만 읽음). SDK 는 비트의 뜻만 쓴다. MAME 은 넘친 만큼을 버린다.
+  - 롤오버(0Dh bit 2)는 파형에 반복이 없을 때만 듣는다(SDK 3.10 「A voice's loop enable bit takes precedence over the rollover」, DOSBox-staging). SDK 2.6.2.14 는 롤오버면 「Even if looping is enabled, it will not loop」라고 반대로 쓴다. 3.10 을 고른다. DOSBox-staging 의 주석은 Windows 3.1 드라이버가 이 순서를 기대한다고 쓴다. 끝에서 표시만 세우고 계속 간다. 끝을 넘은 동안은 프레임마다 표시를 다시 세운다(DOSBox-staging). 셈은 제 폭(파형 29비트, 볼륨 21비트)에서 돈다. DOSBox-staging 은 부호 있는 32비트 수로 두고, MAME 은 부호 없는 32비트에서 돈다.
+  - 파형 증분은 주파수 제어(01h)의 bit 15-1 이다. bit 0 은 쓰지 않는다(SDK). DOSBox-staging 은 반올림해 bit 0 도 센다.
+  - 볼륨 램프는 프레임마다 06h bit 5-0 × 512 / 8^(bit 7-6) 를 더한다(DOSBox-staging). SDK 는 bit 5-0 을 1, 8, 64, 512 프레임마다 한 번 더한다고 쓴다. 512 프레임 동안 더한 양은 같다. 램프 시작·끝(07h·08h)은 12비트 볼륨의 위 8비트다(DOSBox-staging; SDK 는 말하지 않는다).
+  - 볼륨 n 은 전체 크기에서 0.0235dB × (4095 − n) 아래다. 볼륨 0 은 소리가 없다(MAME, DOSBox-staging). 89h 와 볼륨표는 위치의 정수부를 쓴다. DOSBox-staging 은 둘 다 올림한다. 분수 램프 중에 한 걸음(0.0235dB) 차이다.
+  - 팬은 일정 전력이다. 0 이 왼쪽 끝, 7 이 가운데, 15 가 오른쪽 끝이다(DOSBox-staging). SDK 의 0Ch 설명과 같고 패치 파일 설명(0 이 오른쪽)과는 반대다.
+  - 표본은 위치의 표본과 다음 표본을 분수로 직선 보간한다(SDK 「the GF1 will interpolate data at points beyond the end point」). DOSBox-staging 은 증분이 한 표본보다 작을 때만 보간한다. 8비트 표본은 부호 있는 바이트다. 16비트 표본은 주소 bit 19-18 의 256KB 뱅크에서 bit 16-0 번째 워드다(DOSBox-staging, MAME).
+  - 멈춘 음성도 위치의 표본을 낸다(SDK 「all voices are being summed in to the final output, even if they are not running」). DOSBox-staging 은 두 셈이 모두 멈춘 음성을 건너뛴다.
+  - 켠 음성(0Eh)만 움직이고 소리를 낸다(SDK 「constantly loops from voice #0 to the end of the active voices」). 4Ch bit 0 이 1 인 동안 프레임이 돈다. bit 1 은 소리만 막고 음성은 간다. DOSBox-staging 은 DAC 가 꺼지면 음성도 멈춘다.
+  - 마스터 리셋은 음성을 켤 때 상태로 돌린다: 두 셈 멈춤, 레지스터 0, 팬 7. DOSBox-staging 은 볼륨 위치, 두 제어, 팬만 돌린다.
+  - 제어 레지스터에 bit 7 과 5 를 함께 쓰면 표시가 서고, 아니면 내려간다(DOSBox-staging).
+  - 2X6 bit 5·6 은 켠 음성의 파형·볼륨 표시다. 8Fh 는 가리키는 음성부터 켠 음성을 돌며 표시가 선 첫 음성을 가리킨다. 3X5 읽기가 그 음성의 표시 둘을 내린다(SDK 「a read of this port will clear the associated IRQ bits」). 그리고 그 뒤로 표시가 선 다음 음성을 가리킨다. 그래서 표시가 선 음성들이 차례로 나온다(DOSBox-staging; SDK 「this register will behave like a fifo」). 표시가 없으면 E0h 와 마지막 음성이다.
+  - 기계 쪽은 음성 표시가 설 프레임에 깬다. 그 사이는 셈마다 다음 한계까지 산술로 건너뛴다(`Dos_gus_voice.run`). 소리 쪽은 프레임마다 걷는다. 둘은 같은 상태에 닿는다.
+  - 장치 기록에 프레임 격자의 시작 사이클, 지난 프레임 수, 8Fh 의 음성, 음성 32개(48바이트씩)를 더한다. 격자의 검사도 `in_time` 이 센 수로 한다.
 
 ### 기본값과 masc(「결정할 것」 2)
 
@@ -320,3 +336,4 @@ RFC 0006 의 구분을 그대로 쓴다. CPU 가 읽을 수 있거나 기계가 
    - Guide 의 기본값 24(-14dB): 읽은 값이 실기 문서와 같다. 그 대신 음성과 마스터가 겹쳐 SB 2.0 보다 28dB(약 4%) 작게 들린다.
 11. **Tandy 칩의 종류.** TI SN76496(고름): PCjr 와 첫 Tandy 1000 의 칩이고, RFC 의 출처 표가 고른 칩이다. DOSBox-staging 은 Tandy 기계에 NCR8496, PCjr 에 이 모델과 같은 MAME `sn76496_device` 를 둔다(이름 문자열만 "SN76489"). NCR8496 은 잡음 LFSR(탭과 XNOR)과 리셋 규칙이 달라 잡음 음색이 다르고, 출력 부호가 반대다. 1000TX 를 겨냥한 게임의 잡음은 이 기계에서 조금 다르게 들린다. 톤과 감쇠는 같다.
 12. **GUS IRQ 를 4Ch bit 2 로 막는 범위.** SDK 대로 모든 GF1 IRQ(타이머, DMA, 음성)를 막는다(고름). DOSBox-staging 은 음성 IRQ 만 막는다. SDK 를 따르는 프로그램은 4Ch 에 07h 를 써서 차이가 없다. 4Ch 에 1 이나 3 을 쓰고 타이머·DMA IRQ 를 기다리는 게임은 이 기계에서 IRQ 를 받지 못한다. 그런 게임이 있는지는 확인 필요다.
+13. **GUS 의 DAC 비트와 멈춘 음성.** 4Ch bit 1 은 소리만 막고 음성은 계속 간다. 멈춘 음성도 위치의 표본을 낸다(고름, SDK). DOSBox-staging 은 DAC 가 꺼지면 음성을 멈추고, 두 셈이 멈춘 음성을 건너뛴다. DAC 를 껐다 켜는 프로그램은 이 기계에서 음성이 그동안 간 곳에서 다시 들린다. 멈춘 음성의 볼륨을 0 으로 내리지 않는 프로그램은 직류만큼 치우친다. 실기가 어느 쪽인지는 확인 필요다.

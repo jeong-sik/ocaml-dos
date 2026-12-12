@@ -1,0 +1,3 @@
+(tests
+ (names dos_gus_voice_test dos_gus_frames_test)
+ (libraries dosmachine))
