@@ -90,7 +90,7 @@ let test_power_on () =
   check_int "45h" (read8 g r_timers) 0;
   check_int "43h does not read: 3X5" (read8 g r_dram_low) 0xFF;
   check_int "43h does not read: 3X4" (inp g G.data_low_port) 0xFF;
-  check_int "8Fh waits for the voices" (read8 g r_irq_source) 0xFF;
+  check_int "8Fh with no voice flag: E0h and voice 0" (read8 g r_irq_source) 0xE0;
   check "2X0 does not read" (G.port_in g G.mix_port = None);
   check "2X9 does not read" (G.port_in g G.timer_data_port = None);
   check "2XB is not taken" (not (G.port_out g ~now:0 (G.base_port + 0xB) 0x12));
@@ -400,8 +400,14 @@ let at_status = 1
 let at_voice = 3
 let at_timer1_length = 60
 let at_reset = 99
-let at_voices = 100
-let at_dram = 101
+let at_active = 100
+(* the frame grid, 8Fh's voice, then 32 voice records of 48 bytes *)
+let at_frame_start = 101
+let at_frames = at_frame_start + 8
+let at_irq_voice = at_frames + 8
+let voice_record = 48
+let at_voice_records = at_irq_voice + 1
+let at_dram = at_voice_records + (32 * voice_record)
 
 let test_state () =
   let mem = Bytes.init 0x100000 (fun i -> Char.chr (i land 0xFF)) in
@@ -437,8 +443,8 @@ let test_state () =
   check "a zero-tick period is refused" (invalid (set_int s at_timer1_length 0));
   check "a 257-tick period is refused" (invalid (set_int s at_timer1_length 257));
   check "4Ch bit 3 is refused" (invalid (set_u8 s at_reset 0x08));
-  check "13 voices are refused" (invalid (set_u8 s at_voices 13));
-  check "33 voices are refused" (invalid (set_u8 s at_voices 33));
+  check "13 voices are refused" (invalid (set_u8 s at_active 13));
+  check "33 voices are refused" (invalid (set_u8 s at_active 33));
   check "a short DRAM is refused" (invalid (set_int s at_dram (G.dram_bytes - 1)));
   check "a voice IRQ bit in 2X6 is refused" (invalid (set_u8 s at_status 0x20));
   check "a timer and DMA 2X6 is read" (not (invalid (set_u8 s at_status 0x8C)));

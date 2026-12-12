@@ -25,9 +25,11 @@ let unreadable = word_mask
 let latches_bit = 0x08
 let power_on_mix = 0x0B
 
-(* 2X6 *)
+(* 2X6; bits 5 and 6 are the voices' flags, read from them *)
 let timer1_irq = 0x04
 let timer2_irq = 0x08
+let wave_irq = 0x20
+let volume_irq = 0x40
 let dma_irq = 0x80
 let status_bits = timer1_irq lor timer2_irq lor dma_irq
 
@@ -44,6 +46,12 @@ let clear_bit = 0x80
 
 (* 3X2: 32 voices *)
 let voice_mask = 0x1F
+
+(* 8Fh: the voice in bits 4-0, bit 5 always set, bits 6 and 7 clear for a
+   volume and a wave flag *)
+let source_always = 0x20
+let source_no_volume = 0x40
+let source_no_wave = 0x80
 
 (* the registers 3X3 selects: the voices' 00h-0Dh, read at 80h-8Dh; 0Eh,
    read at 8Eh; 8Fh, read only; the globals read and write at one number *)
@@ -85,7 +93,9 @@ let sampling_flag = 0x40
 (* 4Ch: bit 0 runs the GF1 (0 holds it in reset), bit 1 the DACs, bit 2
    its IRQs; the rest reserved *)
 let reset_run = 0x01
+let reset_dac = 0x02
 let reset_irq_enable = 0x04
+let reset_sound = reset_run lor reset_dac
 let reset_mask = 0x07
 
 (* 0Eh: bits 5-0 are the voices less one, 14 to 32; the read sets bits
@@ -94,6 +104,11 @@ let min_voices = 14
 let max_voices = 32
 let voices_field = 0x3F
 let voices_read_bits = 0xC0
+
+(* The GF1 runs every active voice once a frame, 617400 / n frames a
+   second for n voices (the SDK's 1,000,000 / (1.619695497 n)): 44.1kHz
+   with 14. *)
+let frame_hz_base = 617_400
 
 let timer_ticks = 0x100
 let timer1_us = 80
@@ -131,7 +146,16 @@ type t = {
   timer2 : timer;
   mutable sampling : int;
   mutable reset : int;
-  mutable voices : int;
+  mutable active : int;          (* 0Eh: the voices that run *)
+  voices : Dos_gus_voice.t array;
+  mutable frame_start : int;     (* the cycle the frame grid starts *)
+  mutable frames : int;          (* frames run since *)
+  mutable irq_voice : int;       (* where 8Fh looks first *)
+  (* From the voices, renewed whenever a flag may rise or fall: the 2X6
+     voice bits and the frame at which an active voice next raises a flag
+     (max_int for none). Not in the record. *)
+  mutable voice_status : int;
+  mutable voice_due : int;
 }
 
 let new_timer us =
@@ -143,7 +167,8 @@ let create () =
     low = 0; dram_address = 0; dma_control = 0; dma_flag = false; dma_position = 0;
     dma_running = false; dma_start = 0; dma_slots = 0; timer_control = 0;
     timer1 = new_timer timer1_us; timer2 = new_timer timer2_us; sampling = 0; reset = 0;
-    voices = min_voices }
+    active = min_voices; voices = Array.init max_voices (fun _ -> Dos_gus_voice.create ());
+    frame_start = 0; frames = 0; irq_voice = 0; voice_status = 0; voice_due = max_int }
 
 (* [c * num / den] rounded up and down, for any [c] whose
    [(c mod den) * num] fits *)
@@ -156,10 +181,61 @@ let expiry ~hz tm = tick_cycle ~hz tm (tm.before + tm.length)
 let dma_divisor t = ((t.dma_control lsr dma_rate_shift) land dma_rate_mask) + 1
 let slot_cycle ~hz t k = t.dma_start + mul_div_up k ~num:(dma_divisor t * hz) ~den:dma_max_hz
 
+let running t = t.reset land reset_run <> 0
+let frame_cycle ~hz t k = t.frame_start + mul_div_up k ~num:(t.active * hz) ~den:frame_hz_base
+
+(* ---------- voices ---------- *)
+
+let refresh_voices t =
+  let status = ref 0 and due = ref max_int in
+  for i = 0 to t.active - 1 do
+    let v = t.voices.(i) in
+    if Dos_gus_voice.wave_irq v then status := !status lor wave_irq;
+    if Dos_gus_voice.volume_irq v then status := !status lor volume_irq;
+    match Dos_gus_voice.frames_to_irq v with
+    | Some f when running t -> due := min !due (t.frames + f)
+    | Some _ | None -> ()
+  done;
+  t.voice_status <- !status;
+  t.voice_due <- !due
+
+let start_frames t ~now =
+  t.frame_start <- now;
+  t.frames <- 0
+
+(* 8Fh: the first active voice with a flag from [irq_voice] on, round the
+   active ones (DOSBox-staging's round robin); [clear], for a 3X5 read,
+   takes that voice's flags down. With no flag up it names [irq_voice]
+   with both bits clear of a flag. *)
+let irq_source t ~clear =
+  let flagged i = Dos_gus_voice.wave_irq t.voices.(i) || Dos_gus_voice.volume_irq t.voices.(i) in
+  let from = if t.irq_voice < t.active then t.irq_voice else 0 in
+  let rec find k = if k = t.active then None else
+      let i = (from + k) mod t.active in
+      if flagged i then Some i else find (k + 1)
+  in
+  match find 0 with
+  | None -> t.irq_voice lor source_always lor source_no_volume lor source_no_wave
+  | Some i ->
+    let v = t.voices.(i) in
+    let value =
+      i lor source_always
+      lor (if Dos_gus_voice.volume_irq v then 0 else source_no_volume)
+      lor (if Dos_gus_voice.wave_irq v then 0 else source_no_wave)
+    in
+    if clear then begin
+      Dos_gus_voice.clear_irqs v;
+      t.irq_voice <- i;
+      refresh_voices t
+    end;
+    value
+
 (* ---------- IRQ ---------- *)
 
+let irq_status t = t.status lor t.voice_status
+
 let irq_line t =
-  t.status <> 0 && t.mix land latches_bit <> 0 && t.reset land reset_irq_enable <> 0
+  irq_status t <> 0 && t.mix land latches_bit <> 0 && t.reset land reset_irq_enable <> 0
 
 (* ---------- timers ---------- *)
 
@@ -206,9 +282,9 @@ let stop_timer tm =
   tm.masked <- false;
   tm.expired <- false
 
-(* What a master reset (4Ch bit 0 low) sets: every GF1 register, as at
-   power-on. The DRAM keeps its bytes and the board's mix control its
-   value. *)
+(* What a master reset (4Ch bit 0 low) sets: every GF1 register and
+   every voice, as at power-on. The DRAM keeps its bytes and the board's
+   mix control its value. *)
 let master_reset t =
   t.status <- 0;
   t.command <- 0;
@@ -224,12 +300,16 @@ let master_reset t =
   stop_timer t.timer1;
   stop_timer t.timer2;
   t.sampling <- 0;
-  t.voices <- min_voices
+  t.active <- min_voices;
+  Array.iteri (fun i _ -> t.voices.(i) <- Dos_gus_voice.create ()) t.voices;
+  start_frames t ~now:0;
+  t.irq_voice <- 0;
+  refresh_voices t
 
 (* ---------- registers ---------- *)
 
 type register =
-  | Voice_register of int  (* 00h-0Dh *)
+  | Voice_register of Dos_gus_voice.register
   | Active_voices
   | Irq_source
   | Dma_control
@@ -251,15 +331,21 @@ let globals =
 
 let register ~reading s =
   let voice = if reading then s - reg_read_offset else s in
-  if voice >= 0 && voice < reg_active_voices then Voice_register voice
-  else if voice = reg_active_voices then Active_voices
-  else if reading && s = reg_irq_source then Irq_source
-  else Option.value (List.assoc_opt s globals) ~default:Other
+  match Dos_gus_voice.register voice with
+  | Some r -> Voice_register r
+  | None ->
+    if voice = reg_active_voices then Active_voices
+    else if reading && s = reg_irq_source then Irq_source
+    else Option.value (List.assoc_opt s globals) ~default:Other
 
 let write_register t ~now value =
   let high = value lsr byte_bits in
   match register ~reading:false t.select with
-  | Active_voices -> t.voices <- max min_voices (min max_voices ((high land voices_field) + 1))
+  | Active_voices ->
+    (* the frame grid starts again at the new rate *)
+    t.active <- max min_voices (min max_voices ((high land voices_field) + 1));
+    start_frames t ~now;
+    refresh_voices t
   | Dma_control ->
     (* a write takes the terminal count flag down (MAME) *)
     t.dma_control <- high;
@@ -279,9 +365,16 @@ let write_register t ~now value =
   | Timer2_count -> t.timer2.count <- high
   | Sampling -> t.sampling <- high
   | Reset ->
+    let was_running = running t in
     t.reset <- high land reset_mask;
-    if high land reset_run = 0 then master_reset t
-  | Voice_register _ -> () (* stage 6b *)
+    if not (running t) then master_reset t
+    else if not was_running then begin
+      start_frames t ~now;
+      refresh_voices t
+    end
+  | Voice_register r ->
+    Dos_gus_voice.write t.voices.(t.voice) r value;
+    refresh_voices t
   | Irq_source | Other -> ()
 
 (* The register's 16 bits as 3X4 and 3X5 read them; [clear] for a 3X5 read,
@@ -299,8 +392,9 @@ let read_register t ~clear =
   | Timer_control -> high t.timer_control
   | Sampling -> high (t.sampling land lnot sampling_flag)
   | Reset -> high t.reset
-  | Active_voices -> high ((t.voices - 1) lor voices_read_bits)
-  | Voice_register _ | Irq_source -> unreadable (* stage 6b *)
+  | Active_voices -> high ((t.active - 1) lor voices_read_bits)
+  | Voice_register r -> Dos_gus_voice.read t.voices.(t.voice) r
+  | Irq_source -> high (irq_source t ~clear)
   | Dma_address | Dram_low | Dram_high | Timer1_count | Timer2_count | Other -> unreadable
 
 (* ---------- ports ---------- *)
@@ -308,7 +402,7 @@ let read_register t ~clear =
 let dram_byte t a = Bytes.get_uint8 t.dram (a land dram_mask)
 
 let port_in t p =
-  if p = irq_status_port then Some t.status
+  if p = irq_status_port then Some (irq_status t)
   else if p = timer_control_port then Some (timer_status t)
   else if p = voice_port then Some t.voice
   else if p = select_port then Some t.select
@@ -337,7 +431,26 @@ let port_out t ~now p v =
 let due_at t ~hz =
   let timer tm = if tm.running then expiry ~hz tm else max_int in
   let dma = if t.dma_running then slot_cycle ~hz t (t.dma_slots + 1) else max_int in
-  min dma (min (timer t.timer1) (timer t.timer2))
+  let voices = if t.voice_due = max_int then max_int else frame_cycle ~hz t t.voice_due in
+  min voices (min dma (min (timer t.timer1) (timer t.timer2)))
+
+let next_frame t ~hz = if running t then frame_cycle ~hz t (t.frames + 1) else max_int
+
+let render_frame t =
+  if not (running t) then invalid_arg "Dos_gus.render_frame: the GF1 is in reset";
+  let left = ref 0 and right = ref 0 in
+  if t.reset land reset_sound = reset_sound then
+    for i = 0 to t.active - 1 do
+      let l, r = Dos_gus_voice.output t.voices.(i) ~dram:t.dram in
+      left := !left + l;
+      right := !right + r
+    done;
+  for i = 0 to t.active - 1 do
+    Dos_gus_voice.step t.voices.(i)
+  done;
+  t.frames <- t.frames + 1;
+  if t.frames >= t.voice_due then refresh_voices t;
+  (!left, !right)
 
 let dma_unit t ~to_card ~terminal value =
   (if to_card then
@@ -369,7 +482,17 @@ let advance t ~hz ~now ~dma ~mem =
     | Dos_dma.Masked -> ()
     | Dos_dma.Data { value; terminal } -> dma_unit t ~to_card ~terminal value
     | Dos_dma.No_data { terminal } -> dma_unit t ~to_card:false ~terminal 0
-  done
+  done;
+  if running t then begin
+    let due = mul_div (now - t.frame_start) ~num:frame_hz_base ~den:(t.active * hz) in
+    if due > t.frames then begin
+      for i = 0 to t.active - 1 do
+        Dos_gus_voice.run t.voices.(i) (due - t.frames)
+      done;
+      t.frames <- due;
+      refresh_voices t
+    end
+  end
 
 (* In counts, not cycles: a crafted count turned into cycles could wrap.
    [tick_cycle tm k <= cycle] is [k <= floor ((cycle - start) / tick)]. *)
@@ -384,7 +507,12 @@ let in_time t ~hz ~cycle =
     || (t.dma_start <= cycle
         && t.dma_slots <= mul_div (cycle - t.dma_start) ~num:dma_max_hz ~den:(dma_divisor t * hz))
   in
-  timer t.timer1 && timer t.timer2 && dma
+  let frames =
+    (not (running t))
+    || (t.frame_start <= cycle
+        && t.frames <= mul_div (cycle - t.frame_start) ~num:frame_hz_base ~den:(t.active * hz))
+  in
+  timer t.timer1 && timer t.timer2 && dma && frames
 
 (* ---------- snapshot ---------- *)
 
@@ -431,7 +559,11 @@ let write_state w t =
   write_timer w t.timer2;
   u8 "GUS sampling control" C.byte t.sampling;
   u8 "GUS reset" reset_r t.reset;
-  u8 "GUS voices" voices_r t.voices;
+  u8 "GUS voices" voices_r t.active;
+  C.put w ~what:"GUS frame start" C.count t.frame_start;
+  C.put w ~what:"GUS frames" C.count t.frames;
+  u8 "GUS IRQ voice" voice_r t.irq_voice;
+  Array.iter (Dos_gus_voice.write_state w) t.voices;
   C.put_bytes w t.dram
 
 let read_state r =
@@ -456,6 +588,11 @@ let read_state r =
   read_timer r t.timer2;
   t.sampling <- u8 "GUS sampling control" C.byte;
   t.reset <- u8 "GUS reset" reset_r;
-  t.voices <- u8 "GUS voices" voices_r;
+  t.active <- u8 "GUS voices" voices_r;
+  t.frame_start <- C.get r ~what:"GUS frame start" C.count;
+  t.frames <- C.get r ~what:"GUS frames" C.count;
+  t.irq_voice <- u8 "GUS IRQ voice" voice_r;
+  Array.iteri (fun i _ -> t.voices.(i) <- Dos_gus_voice.read_state r) t.voices;
   C.fill_bytes r t.dram;
+  refresh_voices t;
   t

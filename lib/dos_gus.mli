@@ -1,8 +1,7 @@
-(** The Gravis UltraSound's GF1 at base port 240h (RFC 0008, stage 6a):
-    its ports, the global registers, 1MB of sample DRAM, the DRAM DMA
-    upload, the two timers and the IRQ status. The 32 voices are stage 6b;
-    until then their registers (00h-0Dh, read 80h-8Dh) and the voice IRQ
-    source (8Fh) do nothing and read FFh.
+(** The Gravis UltraSound's GF1 at base port 240h (RFC 0008, stages 6a and
+    6b): its ports, the global registers, 1MB of sample DRAM, the DRAM DMA
+    upload, the two timers, the 32 voices ({!Dos_gus_voice}) on their
+    frame grid, and the IRQ status.
 
     The registers follow the Gravis UltraSound SDK 2.10 (1993), chapter 2.
     Where the SDK says nothing the model takes DOSBox-staging's
@@ -15,7 +14,8 @@
       the DMA runs without. The board comes up with 0Bh, the latches on as
       ULTRINIT leaves them (DOSBox-staging's power-on value).
     - 246h (2X6) IRQ status, read-only: bit 2 timer 1, bit 3 timer 2, bit
-      7 DMA terminal count.
+      5 a wave flag of any active voice, bit 6 a volume flag of any, bit 7
+      DMA terminal count.
     - 248h (2X8) timer status on reads (bit 6 timer 1 expired, bit 5
       timer 2, bit 7 either), an AdLib-style command latch on writes.
     - 249h (2X9) timer data, write-only, taken only while the latch holds
@@ -35,6 +35,14 @@
     and writing 41h clears the flag (MAME). The registers the SDK does
     not mark readable read FFh (MAME).
 
+    The voice registers 00h-0Dh (read at 80h-8Dh) are the voice 3X2
+    selects, active or not. 8Fh names the first active voice with a flag
+    up, looking from the one it named last and round the active voices
+    (DOSBox-staging): bits 4-0 the voice, bit 5 set, bit 6 clear for its
+    volume flag, bit 7 clear for its wave flag. Its 3X5 read takes that
+    voice's flags down. With no flag up it reads E0h and the voice it
+    named last.
+
     The IRQ line is high while the IRQ status is not zero, the mix control
     has enabled the latches and 4Ch bit 2 enables the GF1's IRQs (the SDK:
     "This bit MUST be set to get ANY of the GF1-generated IRQs";
@@ -49,7 +57,8 @@ type t
 
 val create : unit -> t
 (** Power-on: DRAM zero, the mix control 0Bh, every other register zero,
-    14 voices, the GF1 held in reset (4Ch reads 0), nothing running. *)
+    14 voices active, each as {!Dos_gus_voice.create}, the GF1 held in
+    reset (4Ch reads 0), nothing running. *)
 
 (** {1 Ports} *)
 
@@ -91,14 +100,21 @@ val dram_byte : t -> int -> int
     count takes effect from the next expiry (DOSBox-staging). The DMA
     takes one unit from channel 3 every [d] / 650 kHz, [d] being 41h bits
     3-4 plus one (the SDK: "The Maximum rate is approx 650 khz"). A masked
-    channel moves nothing in that slot. *)
+    channel moves nothing in that slot.
+
+    The voices run while 4Ch bit 0 holds the GF1 out of reset: every
+    active voice moves once a frame, 617400 / n frames a second for n
+    active voices (the SDK's 1,000,000 / (1.619695497 n): 44.1kHz with
+    14). The frames fall on a grid from the cycle the GF1 left reset or
+    0Eh was last written. *)
 
 val due_at : t -> hz:int -> int
 (** The CPU cycle of the next event, [max_int] when nothing runs. [hz] is
     the CPU's cycles per second. *)
 
 val advance : t -> hz:int -> now:int -> dma:Dos_dma.byte Dos_dma.t -> mem:Bytes.t -> unit
-(** Runs every event due by [now]: timer expiries and DMA slots. A port
+(** Runs every event due by [now]: timer expiries, DMA slots and the
+    frames, the voices moved by {!Dos_gus_voice.run}. A port
     access at [now] sees the card after this. A DMA unit goes to DRAM at
     the DMA address, its top bit inverted when 41h bit 7 says so (every
     byte of 8-bit data, the odd bytes of 16-bit data). The upload ends at
@@ -108,15 +124,31 @@ val advance : t -> hz:int -> now:int -> dma:Dos_dma.byte Dos_dma.t -> mem:Bytes.
     write. *)
 
 val in_time : t -> hz:int -> cycle:int -> bool
-(** No timer or DMA started after [cycle] or has run an event past it.
+(** No timer, DMA or frame grid started after [cycle] or has run an event
+    past it.
     {!Dos_snapshot} refuses a card that has. It compares counts, so a
     crafted count does not wrap into the past. *)
+
+(** {1 Sound} *)
+
+val next_frame : t -> hz:int -> int
+(** The CPU cycle of the next frame; [max_int] while the GF1 is in
+    reset. *)
+
+val render_frame : t -> int * int
+(** The left and right levels the active voices sum to at this frame,
+    read from the card's own DRAM, then the frame: each active voice moves
+    one step. The levels are zero while 4Ch bit 1 holds the DACs off; the
+    voices still move. A stopped voice still sounds the sample at its
+    position (the SDK: "all voices are being summed in to the final
+    output, even if they are not running"). Invalid_argument while the
+    GF1 is in reset. *)
 
 (** {1 Snapshot} *)
 
 val write_state : Dos_snap_codec.writer -> t -> unit
 (** The registers, the timers and the DMA with the cycles they started,
-    and the DRAM. *)
+    the frame grid's start and frames, the voices, and the DRAM. *)
 
 val read_state : Dos_snap_codec.reader -> t
 (** A new card from what {!write_state} wrote; a value outside its field's
