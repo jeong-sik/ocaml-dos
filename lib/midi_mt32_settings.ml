@@ -224,8 +224,12 @@ module Io = Midi_state_io
 
 (* The volume and the system values follow from memory ([sync]), so only
    the rest is kept. A bend is kept as the offset it gave: the bender
-   range may have changed since. A 7-bit range is the most memory holds. *)
-let bend_limit = -((-bend_centre * midi_top * bend_semitone) asr bend_bits)
+   range may have changed since. SysEx writes 7 bits, but a profile read
+   back from a snapshot may allow a range up to a whole memory byte, so
+   the bound is a byte's range: every bend a loaded machine can make is
+   saved again. *)
+let cell_top = 0xFF
+let bend_limit = -((-bend_centre * cell_top * bend_semitone) asr bend_bits)
 let rpn_top = 0xFFFF
 
 let save (o : Io.sink) t =

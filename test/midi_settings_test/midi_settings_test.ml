@@ -59,7 +59,7 @@ let gm_bytes =
     [
       sysex [ 0x7E; 0x7F; 0x09; 0x01 ];
       sysex [ 0x7F; 0x7F; 0x04; 0x01; 0x21; 0x50 ];
-      [ 0xB3; 7; 100; 10; 32; 11; 90; 0; 5; 0xC3; 16 ];
+      [ 0xB3; 7; 100; 10; 32; 11; 90; 0; 5; 64; 127; 0xC3; 16 ];
       [ 0xB3; 101; 0; 100; 0; 6; 5; 38; 20 ];
       [ 0xE3; 0; 80; 0xA3; 60; 40; 0xD3; 30 ];
       [ 0xB4; 99; 1 ];
@@ -173,10 +173,11 @@ let test_kinds () =
 (* ---------- records past what the settings hold ---------- *)
 
 (* The writer's record with the [nth] value named [what] (from 1)
-   replaced by [value], or its [nth] string (from 1) edited. *)
-let crafted ?what ?(nth = 1) ?value ?string m =
+   replaced by [value], and the strings numbered (from 1) in [strings]
+   edited. *)
+let crafted ?what ?(nth = 1) ?value ?(strings = []) m =
   let w = C.writer () in
-  let values = ref 0 and strings = ref 0 in
+  let values = ref 0 and count = ref 0 in
   let hit w' = match what with Some x when x = w' -> incr values; !values = nth | Some _ | None -> false in
   let sink =
     {
@@ -190,8 +191,8 @@ let crafted ?what ?(nth = 1) ?value ?string m =
           | Some _ | None -> C.put_u8 w ~what:w' (C.range lo hi) n);
       put_string =
         (fun s ->
-          incr strings;
-          match string with Some (k, edit) when k = !strings -> C.put_string w (edit s) | Some _ | None -> C.put_string w s);
+          incr count;
+          C.put_string w (match List.assoc_opt !count strings with Some edit -> edit s | None -> s));
     }
   in
   M.save sink m;
@@ -206,6 +207,7 @@ let patch_temp_string = 9
 let timbre_temp_string = 11
 let pan_cell = 9
 let pan_max = 14
+let bender_range_cell = 4
 
 let test_refused () =
   let gm_m = M.create M.General_midi in
@@ -219,18 +221,30 @@ let test_refused () =
     (refused (crafted ~what:"MIDI running status" ~value:0xC3 gm_m));
   check "running status inside system exclusive" (refused (crafted ~what:"MIDI parser state" ~value:3 gm_m));
   check "the profile's patch maximum past timbre group 3"
-    (refused (crafted ~string:(patch_max_string, set_byte 0 4) mt));
-  check "a pan the patch temp holds" (not (refused (crafted ~string:(patch_temp_string, set_byte pan_cell pan_max) mt)));
-  check "a pan past it" (refused (crafted ~string:(patch_temp_string, set_byte pan_cell (pan_max + 1)) mt));
-  check "a patch temp of another size" (refused (crafted ~string:(patch_temp_string, fun s -> s ^ "\000") mt));
+    (refused (crafted ~strings:[ (patch_max_string, set_byte 0 4) ] mt));
+  check "a pan the patch temp holds" (not (refused (crafted ~strings:[ (patch_temp_string, set_byte pan_cell pan_max) ] mt)));
+  check "a pan past it" (refused (crafted ~strings:[ (patch_temp_string, set_byte pan_cell (pan_max + 1)) ] mt));
+  check "a patch temp of another size" (refused (crafted ~strings:[ (patch_temp_string, fun s -> s ^ "\000") ] mt));
   check "a timbre temp naming bank M" (refused (crafted ~what:"MT-32 timbre temp source" ~nth:2 ~value:130 mt));
   check "ROM bytes with no ROM timbre named"
     (refused (crafted ~what:"MT-32 timbre temp source" ~nth:2 ~value:(-1) mt));
   let k = Midi_mt32_profile.timbre_cell_max mt32_profile 1 in
   check "a timbre temp byte at its maximum"
-    (not (refused (crafted ~string:(timbre_temp_string, set_byte 1 k) mt)));
-  check "a timbre temp byte past it" (refused (crafted ~string:(timbre_temp_string, set_byte 1 (k + 1)) mt));
-  check "a bend past any range" (refused (crafted ~what:"MT-32 bend" ~value:1_000_000 mt))
+    (not (refused (crafted ~strings:[ (timbre_temp_string, set_byte 1 k) ] mt)));
+  check "a timbre temp byte past it" (refused (crafted ~strings:[ (timbre_temp_string, set_byte 1 (k + 1)) ] mt));
+  check "a bend past any range" (refused (crafted ~what:"MT-32 bend" ~value:1_000_000 mt));
+  (* a profile allowing a bender range past 7 bits, and part 1 at 200:
+     the bend it makes is saved again *)
+  let wide_range =
+    load
+      (crafted
+         ~strings:
+           [ (patch_max_string, set_byte bender_range_cell 0xFF); (patch_temp_string, set_byte bender_range_cell 200) ]
+         mt)
+  in
+  feed wide_range [ 0xE1; 0x7F; 0x7F ];
+  check "a bend from a range past 7 bits is saved and read back"
+    (match save wide_range with s -> save (load s) = s | exception C.Invalid _ -> false)
 
 let () =
   test_round_trips ();
