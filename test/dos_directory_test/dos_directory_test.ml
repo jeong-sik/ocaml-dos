@@ -211,8 +211,7 @@ let test_names_that_are_none () =
       ("EXTENDED OPEN", extended_open); ("EXEC", call 0x4B00) ]
   and others =
     [ ("MKDIR", call 0x3900); ("RMDIR", call 0x3A00); ("CHDIR", call 0x3B00);
-      ("DELETE", call 0x4100); ("ATTRIBUTES", call 0x4300); ("RENAME", rename);
-      ("FINDFIRST", call 0x4E00) ]
+      ("DELETE", call 0x4100); ("ATTRIBUTES", call 0x4300); ("RENAME", rename) ]
   in
   let refused s want calls =
     List.iter
@@ -227,7 +226,9 @@ let test_names_that_are_none () =
   refused last 2 opening;
   refused below 2 opening;
   refused inside 3 opening;
-  List.iter (fun s -> refused s 3 others) [ last; below; inside ]
+  List.iter (fun s -> refused s 3 others) [ last; below; inside ];
+  (* FINDFIRST takes [.$$$] as a pattern that finds nothing; DOS says 3. *)
+  refused inside 3 [ ("FINDFIRST", call 0x4E00) ]
 
 let save_snapshot m = match Dos_snapshot.save m with
   | Ok s -> s | Error e -> failwith (Dos_snapshot.save_error_to_string e)
