@@ -262,6 +262,9 @@ let test_key_names () =
   ok "f10" 0x4400;
   ok "a" 0x1E61;
   ok "1" 0x0231;
+  (* 글에 든 줄바꿈은 Enter 다. 1C0Ah 는 Ctrl+Enter 다(#275). *)
+  ok "\n" 0x1C0D;
+  ok "\r" 0x1C0D;
   check_true "모르는 이름은 거절"
     (Result.is_error (Dos_machine.key_of_string "hyperspace"));
   (* US 자판에 자리가 없는 글자를 0 번 스캔 코드로 넣으면 게스트가 엉뚱한
@@ -273,17 +276,28 @@ let test_key_names () =
   check_s "이름으로 되돌리기" (Dos_machine.key_to_string 0x4800) "up";
   check_s "글자로 되돌리기" (Dos_machine.key_to_string 0x1E61) "a"
 
-(* 이름으로 부른 키가 게스트에게 실제로 닿는가 *)
-let test_named_key_reaches_guest () =
+(* 게스트가 INT 16h AH=00 으로 읽은 키의 워드 *)
+let word_guest_reads push =
   let m = Dos_machine.create () in
   Dos_machine.load_com m
     (assemble
        (fun _ -> mov_ah 0 ^ int_ 0x16 ^ store_ax scratch ^ quit) "");
-  (match Dos_machine.key_of_string "up" with
-   | Ok w -> Dos_machine.push_key m w
-   | Error e -> failwith e);
+  push m;
   Dos_machine.run m ~max_steps:100_000;
-  check "게스트가 읽은 워드" (peek16 m scratch) 0x4800
+  peek16 m scratch
+
+(* 이름으로 부른 키가 게스트에게 실제로 닿는가 *)
+let test_named_key_reaches_guest () =
+  let named name m =
+    match Dos_machine.key_of_string name with
+    | Ok w -> Dos_machine.push_key m w
+    | Error e -> failwith e
+  in
+  check "게스트가 읽은 워드" (word_guest_reads (named "up")) 0x4800;
+  (* 한 글자씩 부르는 길과 [push_ascii] 는 같은 줄바꿈을 같은 키로 넣는다 *)
+  check "key_of_string 의 줄바꿈은 게스트에게 Enter 다" (word_guest_reads (named "\n")) 0x1C0D;
+  check "push_ascii 의 줄바꿈도 Enter 다"
+    (word_guest_reads (fun m -> Dos_machine.push_ascii m '\n')) 0x1C0D
 
 (* 화면 지문과 입력 요구 계수 — 하네스가 "게스트가 반응을 끝냈나" 를
    판정하는 두 신호다. 굶주림 래치는 "지금 기다리는가" 만 답하므로,
