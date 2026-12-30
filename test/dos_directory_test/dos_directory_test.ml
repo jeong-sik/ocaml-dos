@@ -35,9 +35,11 @@ let test_path () =
   check "a mixed run too" (parsed "C:\\DATA\\/\\X.DAT" = Ok [ "DATA"; "X.DAT" ]);
   check "a run after .." (parsed ~cwd:(under "DATA") "..//Y" = Ok [ "Y" ]);
   List.iter
-    (fun s -> check (Printf.sprintf "%S is not a name" s) (parsed s = Error Bad_name))
-    [ ""; "A.B.C"; "DATA\\"; "DATA\\\\"; "\\\\SERVER\\X"; "C:/\\X"; "//"; " A"; "A*"; ".X";
-      "A?B"; "A|B"; "..."; "DATA\\ X"; "A\x01B" ];
+    (fun s -> check (Printf.sprintf "%S ends in no name" s) (parsed s = Error Bad_last_name))
+    [ ""; "A.B.C"; " A"; "A*"; ".X"; "A?B"; "A|B"; "..."; "DATA\\ X"; "DATA\\.X"; "A\x01B" ];
+  List.iter
+    (fun s -> check (Printf.sprintf "%S is not a path" s) (parsed s = Error Bad_name))
+    [ "DATA\\"; "DATA\\\\"; "\\\\SERVER\\X"; "C:/\\X"; "//"; ".X\\A"; "A*\\B"; "A.B.C\\.X" ];
   (* MS-DOS 4.0 NameTrans allows spaces after the first character and PackName
      drops the ones at the end of the name and of the extension. A retail demo
      (Beauty and the Beast, Capstone 1993) opens "Info.cc1" followed by twelve
@@ -194,6 +196,39 @@ let test_repeated_separators () =
   check "repeated: \\\\ in front is a network name" (error_at m 6 = Some 3);
   check "repeated: the host sees one file" (Dos_machine.read_mounted m "save/game.sav" = Some "")
 
+(* A string that is no name, as MS-DOS 4.0 answers it (see
+   Dos_dos.accessed_file). Alien Carnage creates and opens [.$$$] (#199). *)
+let test_names_that_are_none () =
+  let last = ".$$$" and inside = ".$$$\\X" and below = "NOPE\\A.B.C" and name = "A.DAT" in
+  let at, data = layout [ last; inside; below; name ] in
+  let call ax s = mov_ax ax ^ mov_cx 0 ^ mov_dx (at s) ^ int21 in
+  let extended_open s =
+    mov_ax 0x6C00 ^ "\xbb" ^ le16 2 ^ mov_cx 0 ^ mov_dx 0x0011 ^ mov_si (at s) ^ int21
+  in
+  let rename s = mov_ax 0x5600 ^ mov_dx (at s) ^ mov_di (at name) ^ int21 in
+  let opening =
+    [ ("OPEN", call 0x3D00); ("CREATE", call 0x3C00); ("CREATE NEW", call 0x5B00);
+      ("EXTENDED OPEN", extended_open); ("EXEC", call 0x4B00) ]
+  and others =
+    [ ("MKDIR", call 0x3900); ("RMDIR", call 0x3A00); ("CHDIR", call 0x3B00);
+      ("DELETE", call 0x4100); ("ATTRIBUTES", call 0x4300); ("RENAME", rename);
+      ("FINDFIRST", call 0x4E00) ]
+  in
+  let refused s want calls =
+    List.iter
+      (fun (service, code) ->
+        let m = machine () in
+        Dos_machine.load_com m (image (code s ^ save (slot 0) ^ quit) data);
+        run m;
+        check (Printf.sprintf "%s of %S is error %d" service s want)
+          (Dos_machine.exited m && error_at m 0 = Some want))
+      calls
+  in
+  refused last 2 opening;
+  refused below 2 opening;
+  refused inside 3 opening;
+  List.iter (fun s -> refused s 3 others) [ last; below; inside ]
+
 let save_snapshot m = match Dos_snapshot.save m with
   | Ok s -> s | Error e -> failwith (Dos_snapshot.save_error_to_string e)
 let restore s = match Dos_snapshot.restore s with
@@ -311,6 +346,7 @@ let () =
   test_path ();
   test_make_change_find ();
   test_repeated_separators ();
+  test_names_that_are_none ();
   test_mounted_tree ();
   test_mount_names ();
   test_fcb_current_directory ();

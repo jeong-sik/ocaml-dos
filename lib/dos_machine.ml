@@ -248,7 +248,7 @@ let exe_payload_bytes = Dos_dos.exe_payload_bytes
 
 let path_error = function
   | Dos_path.Bad_drive -> "only drive C: exists"
-  | Dos_path.Bad_name -> "not a DOS name"
+  | Dos_path.Bad_name | Dos_path.Bad_last_name -> "not a DOS name"
   | Dos_path.Above_root -> ".. goes above the root"
 
 (* Every directory above a mounted file exists, as it would on the disk the

@@ -98,13 +98,27 @@ let guest_path t addr =
     (Dos_path.parse ~cwd:t.cwd (asciiz_at t addr))
 
 (* A name for a file: its directory exists, and it is not the root. *)
-let guest_file t addr =
-  match guest_path t addr with
-  | Error e -> Error e
+let guest_file_or ~refusal t addr =
+  match Dos_path.parse ~cwd:t.cwd (asciiz_at t addr) with
+  | Error e -> Error (refusal e)
   | Ok p ->
     (match Dos_path.parent p with
      | Some dir when dir_exists t dir -> Ok p
      | Some _ | None -> Error path_not_found)
+
+(* MS-DOS 4.0 answers a string that is no name in two ways. Deleting,
+   renaming, attributes, directories and searches say the path is not
+   found, whatever was wrong (FILE.ASM ChModErr, PATH.ASM, SEARCH.ASM
+   FindError). *)
+let guest_file = guest_file_or ~refusal:(fun (_ : Dos_path.error) -> path_not_found)
+
+(* Opening and creating, EXEC included, share FILE.ASM AccessFile. It
+   returns TransPath's own code: file not found when the last component is
+   the one that is no name. *)
+let accessed_file =
+  guest_file_or ~refusal:(function
+    | Dos_path.Bad_last_name -> file_not_found
+    | Dos_path.Bad_drive | Dos_path.Bad_name | Dos_path.Above_root -> path_not_found)
 
 (* A name opens a device when its last component, up to the first dot, is
    the device's name, whatever directory or extension comes with it: DOS
@@ -1427,7 +1441,7 @@ let exec_program t ~return_to =
   let al = Cpu86.reg8 cpu 0 in
   if al <> exec_load_and_run && al <> exec_load_overlay then begin fail t 1; Completed end
   else
-    match guest_file t (seg_off t 3 2) with
+    match accessed_file t (seg_off t 3 2) with
     | Error e -> fail t e; Completed
     | Ok p ->
     match Hashtbl.find_opt t.host_files (Dos_path.key p) with
@@ -1553,7 +1567,7 @@ let fcb_at t = Dos_fcb.locate t (seg_off t 3 2)
 let fcb_key t name =
   match Dos_path.parse ~cwd:t.cwd name with
   | Ok p -> Some (Dos_path.key p)
-  | Error (Dos_path.Bad_drive | Dos_path.Bad_name | Dos_path.Above_root) -> None
+  | Error (Dos_path.Bad_drive | Dos_path.Bad_name | Dos_path.Bad_last_name | Dos_path.Above_root) -> None
 
 let fcb_file t fcb =
   match fcb_key t (fcb_name t fcb) with
@@ -2110,7 +2124,7 @@ let extended_open t =
   match parse_ext_flag (Cpu86.reg16 cpu 2) with
   | None -> fail t invalid_function
   | Some (if_exists, if_absent) ->
-    (match guest_file t (seg_off t 3 6) with
+    (match accessed_file t (seg_off t 3 6) with
      | Error e -> fail t e
      | Ok p ->
        let name = Dos_path.key p in
@@ -2394,7 +2408,7 @@ let service_immediate t =
     (match free_handle t with
      | None -> fail t too_many_open_files
      | Some h ->
-       (match guest_file t (seg_off t 3 2) with
+       (match accessed_file t (seg_off t 3 2) with
         | Error e -> fail t e
         | Ok p when dir_exists t p -> fail t access_denied
         | Ok p ->
@@ -2410,7 +2424,7 @@ let service_immediate t =
      | None, _ -> fail t too_many_open_files
      | Some _, None -> fail t invalid_access
      | Some h, Some (access, inheritable) ->
-       (match guest_file t (seg_off t 3 2) with
+       (match accessed_file t (seg_off t 3 2) with
         | Error e -> fail t e
         | Ok p ->
           let name = Dos_path.key p in
