@@ -82,9 +82,9 @@ let ( let* ) = Result.bind
    components and skips the rest (CanonPathLoop), so [A\\B] is [A\B]. A
    separator at the end leaves no name. *)
 let start_and_parts ~cwd s =
-  if s = "" then Error Bad_last_name
+  let* rest = split_drive s in
+  if rest = "" then Error Bad_last_name
   else
-    let* rest = split_drive s in
     let n = String.length rest in
     let absolute = n > 0 && is_separator rest.[0] in
     let network = absolute && n > 1 && is_separator rest.[1] in
