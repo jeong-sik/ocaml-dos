@@ -172,8 +172,8 @@ val push_key : t -> int -> unit
     IRQ1 은 IF 가 켜지고 IMR bit1 이 풀려 있어야 들어간다. 그 전까지 키는
     컨트롤러에 남아 있고 링에는 없다. *)
 
-val hold_keys : t -> int list -> unit
-(** 지금부터 이 워드들의 키만 눌려 있다. 다음에 다시 부를 때까지 그대로다.
+val hold_keys : t -> Dos_keymap.finger list -> unit
+(** 지금부터 이 키들만 눌려 있다. 다음에 다시 부를 때까지 그대로다.
     앞서 눌려 있던 키 가운데 여기 없는 것은 지금 떼고, 계속 있는 키에는
     아무 바이트도 보내지 않는다. 그래서 같은 목록으로 몇 번을 불러도 키는
     한 번 눌린 채다. 빈 목록은 모두 뗀다.
@@ -198,6 +198,11 @@ val key_of_string : string -> (int, string) result
     있는 것들이고 대소문자를 가리지 않는다. US 자판에 자리가 없는 글자는
     거절한다 — 자리 없는 글자를 0 번 스캔 코드로 넣으면 게스트가 엉뚱한
     키로 읽는다. 줄바꿈(["\n"])은 [push_ascii] 와 같이 Enter 다. *)
+
+val finger_of_string : string -> (Dos_keymap.finger, string) result
+(** {!hold_keys} 에 넣을 키를 이름으로. [key_of_string] 이 받는 것에 더해
+    [shift], [ctrl], [alt] 를 받는다. 이 셋은 글자를 만들지 않으므로
+    {!push_key} 로 칠 수는 없고, 누르고 있을 수만 있다. *)
 
 val key_to_string : int -> string
 (** 워드를 이름으로. [key_of_string] 의 역이고, 이름 없는 워드는 글자

@@ -217,20 +217,24 @@ let is_make (b : byte_out) = Option.is_some b.word
 let is_break_of code (b : byte_out) = b.code = code lor break_bit && not (is_make b)
 let stays_down t code = List.exists (fun b -> is_break_of code b && b.due = never) t.queue
 
-let hold t ~hz ~now words =
+let hold t ~hz ~now fingers =
   if t.scanning then begin
     (* Every code that has to be down, each once: two shifted keys share shift. *)
     let wanted =
       List.fold_left
-        (fun acc word ->
-          let scan, held = key_of_word word in
-          let modifier =
-            match held with None -> [] | Some m -> [ (Dos_keymap.make_code m, None) ]
+        (fun acc finger ->
+          let modifier m = (Dos_keymap.make_code m, None) in
+          let codes =
+            match finger with
+            | Dos_keymap.Modifier m -> [ modifier m ]
+            | Dos_keymap.Key word ->
+              let scan, held = key_of_word word in
+              Option.to_list (Option.map modifier held) @ [ (scan, Some word) ]
           in
           List.fold_left
             (fun acc ((code, _) as key) -> if List.mem_assoc code acc then acc else acc @ [ key ])
-            acc (modifier @ [ (scan, Some word) ]))
-        [] words
+            acc codes)
+        [] fingers
     in
     let is_wanted b = List.exists (fun (code, _) -> is_break_of code b) wanted in
     let pressed = List.filter (fun (code, _) -> not (stays_down t code)) wanted in

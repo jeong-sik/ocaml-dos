@@ -138,10 +138,12 @@ let run_ms m ms =
   ignore
     (run_to m max_int (fun m -> Cpu86.cycles (Dos_machine.cpu_of m) >= until))
 
-let a = 0x1E61
-let b = 0x3062
-let right = 0x4D00
-let space = 0x3920
+let key word = Dos_keymap.Key word
+let a = key 0x1E61
+let b = key 0x3062
+let right_word = 0x4D00
+let right = key right_word
+let space = key 0x3920
 
 let test_a_held_key_stays_down () =
   let m = machine recorder in
@@ -194,14 +196,34 @@ let test_held_keys_share_shift () =
   installed m;
   List.iter
     (fun down -> Dos_machine.hold_keys m down; run_ms m 50)
-    [ [ 0x1E41 ]; [ 0x1E41; 0x3042 ]; [ 0x3042 ]; [] ];
+    [ [ key 0x1E41 ]; [ key 0x1E41; key 0x3042 ]; [ key 0x3042 ]; [] ];
   check "shift stays down until the last key that needs it goes up"
     (seen m = [ 0x2A; 0x1E; 0x30; 0x9E; 0xB0; 0xAA ])
+
+(* Shift by itself, as a game that grabs a ledge with it reads it. *)
+let test_a_modifier_is_held_by_itself () =
+  let m = machine recorder in
+  installed m;
+  let finger name =
+    match Dos_machine.finger_of_string name with
+    | Ok finger -> finger
+    | Error message -> failwith message
+  in
+  List.iter
+    (fun down -> Dos_machine.hold_keys m (List.map finger down); run_ms m 50)
+    [ [ "shift" ]; [ "shift"; "right" ]; [ "Shift"; "A" ]; [ "shift" ]; [] ];
+  check "shift goes down once and up once around the keys pressed with it"
+    (seen m = [ 0x2A; 0x4D; 0xCD; 0x1E; 0x9E; 0xAA ]);
+  check "ctrl and alt have names too"
+    (finger "ctrl" = Dos_keymap.Modifier Dos_keymap.Ctrl
+     && finger "alt" = Dos_keymap.Modifier Dos_keymap.Alt);
+  check "a modifier is no key to type" (Result.is_error (Dos_machine.key_of_string "shift"));
+  check "an unknown name is refused" (Result.is_error (Dos_machine.finger_of_string "hyper"))
 
 let test_hold_after_a_tap () =
   let m = machine recorder in
   installed m;
-  Dos_machine.push_key m a;
+  Dos_machine.push_key m 0x1E61;
   run_ms m 50;
   Dos_machine.hold_keys m [ a ];
   run_ms m 300;
@@ -219,7 +241,7 @@ let test_bios_reads_a_held_key_again () =
       word :: words ()
     else []
   in
-  check "INT 16h gets the key and its six repeats" (words () = List.init 7 (fun _ -> right))
+  check "INT 16h gets the key and its six repeats" (words () = List.init 7 (fun _ -> right_word))
 
 let test_watches_keys () =
   let m = machine recorder in
@@ -608,6 +630,7 @@ let () =
   test_keys_change_while_one_is_down ();
   test_only_the_last_key_repeats ();
   test_held_keys_share_shift ();
+  test_a_modifier_is_held_by_itself ();
   test_hold_after_a_tap ();
   test_bios_reads_a_held_key_again ();
   test_watches_keys ();

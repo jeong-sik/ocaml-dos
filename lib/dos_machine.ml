@@ -421,8 +421,9 @@ let run_until t ~max_steps ~stop =
 let push_key t word =
   Dos_kbc.press (Dos_ports.kbc t.ports) ~hz:(Dos_ports.cpu_hz t.ports) ~now:(Cpu86.cycles t.cpu) word
 
-let hold_keys t words =
-  Dos_kbc.hold (Dos_ports.kbc t.ports) ~hz:(Dos_ports.cpu_hz t.ports) ~now:(Cpu86.cycles t.cpu) words
+let hold_keys t fingers =
+  Dos_kbc.hold (Dos_ports.kbc t.ports) ~hz:(Dos_ports.cpu_hz t.ports) ~now:(Cpu86.cycles t.cpu)
+    fingers
 
 let watches_keys t = not (Dos_bios.ivt_is_own_stub t (Dos_pic.vector Dos_pic.Keyboard))
 
@@ -534,6 +535,14 @@ let key_of_string name =
         (Printf.sprintf "unknown key %S — name one of [%s] or one character"
            name
            (String.concat " " (List.map fst named_keys)))
+
+let named_modifiers =
+  [ ("shift", Dos_keymap.Shift); ("ctrl", Dos_keymap.Ctrl); ("alt", Dos_keymap.Alt) ]
+
+let finger_of_string name =
+  match List.assoc_opt (String.lowercase_ascii (String.trim name)) named_modifiers with
+  | Some m -> Ok (Dos_keymap.Modifier m)
+  | None -> Result.map (fun word -> Dos_keymap.Key word) (key_of_string name)
 
 let key_to_string word =
   match List.find_opt (fun (_, w) -> w = word) named_keys with

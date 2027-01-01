@@ -58,11 +58,11 @@ val press : t -> hz:int -> now:int -> int -> unit
     {!Dos_keymap.of_word}; for a word no key gives, the make code is the
     word's high byte and nothing is held. *)
 
-val hold : t -> hz:int -> now:int -> int list -> unit
-(** From cycle [now] exactly the keys of these BIOS words are down, until the
+val hold : t -> hz:int -> now:int -> Dos_keymap.finger list -> unit
+(** From cycle [now] exactly these keys are down, until the
     next call says otherwise. A key that was not down sends its make, one
     that is not named any more its break, and a key that stays down sends
-    nothing: calling this again with the same words changes nothing. The
+    nothing: calling this again with the same keys changes nothing. The
     modifier a word needs is down with it.
 
     The last key to go down repeats its make while it stays down, 500 ms

@@ -4,6 +4,8 @@ type modifier = Shift | Ctrl | Alt
 type edge = Down | Up
 type key = { scan : int; held : modifier option }
 
+type finger = Key of int | Modifier of modifier
+
 let break_bit = 0x80
 
 let make_code = function Shift -> 0x2A | Ctrl -> 0x1D | Alt -> 0x38

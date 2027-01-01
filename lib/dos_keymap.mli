@@ -20,6 +20,12 @@ type key = {
   held : modifier option;   (** the modifier down while it is *)
 }
 
+(** A key somebody has a finger on. A modifier is held by itself in many
+    action games: no BIOS word stands for that. *)
+type finger =
+  | Key of int              (** the key a BIOS keystroke word stands for *)
+  | Modifier of modifier
+
 val of_word : int -> key option
 (** [None] for a word no key in the table gives, such as the gray
     cursor keys' E0h words. *)
