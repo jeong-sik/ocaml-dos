@@ -200,7 +200,7 @@ let test_repeated_separators () =
    Dos_dos.accessed_file). Alien Carnage creates and opens [.$$$] (#199). *)
 let test_names_that_are_none () =
   let last = ".$$$" and inside = ".$$$\\X" and below = "NOPE\\A.B.C" and name = "A.DAT" in
-  let at, data = layout [ last; inside; below; name ] in
+  let at, data = layout [ last; inside; below; name; "C:" ] in
   let call ax s = mov_ax ax ^ mov_cx 0 ^ mov_dx (at s) ^ int21 in
   let extended_open s =
     mov_ax 0x6C00 ^ "\xbb" ^ le16 2 ^ mov_cx 0 ^ mov_dx 0x0011 ^ mov_si (at s) ^ int21
@@ -225,8 +225,10 @@ let test_names_that_are_none () =
   in
   refused last 2 opening;
   refused below 2 opening;
+  refused "C:" 2 opening;
   refused inside 3 opening;
   List.iter (fun s -> refused s 3 others) [ last; below; inside ];
+  refused "C:" 3 [ ("CHDIR", call 0x3B00) ];
   (* FINDFIRST takes [.$$$] as a pattern that finds nothing; DOS says 3. *)
   refused inside 3 [ ("FINDFIRST", call 0x4E00) ]
 

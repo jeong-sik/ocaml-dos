@@ -292,10 +292,15 @@ let () =
   check_lines "single file" m [ copied 1 ];
   (* 대상이 없는 인자 하나는 현재 디렉터리로 복사한다 — 다른 디렉터리의
      원본이면 된다 *)
-  let m = run ~files:[ ("DATA\\X.SR1", "xx") ] (Some "/C COPY DATA\\X.SR1") in
-  expect_copy "no destination" m;
-  check_table "no destination" m [ ("DATA\\X.SR1", "xx"); ("X.SR1", "xx") ];
-  check_lines "no destination" m [ copied 1 ]
+  List.iter
+    (fun (label, command) ->
+      let m = run ~files:[ ("DATA\\X.SR1", "xx") ] (Some command) in
+      expect_copy label m;
+      check_table label m [ ("DATA\\X.SR1", "xx"); ("X.SR1", "xx") ];
+      check_lines label m [ copied 1 ])
+    [ ("no destination", "/C COPY DATA\\X.SR1");
+      ("drive-only destination", "/C COPY DATA\\X.SR1 C:");
+      ("lowercase drive-only destination", "/C COPY DATA\\X.SR1 c:") ]
 
 let () =
   (* 3) 대상이 디렉터리면 그 안에 같은 이름으로. 끝의 \ 는 있어도 없어도 같다. *)

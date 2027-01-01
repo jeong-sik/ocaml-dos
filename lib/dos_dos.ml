@@ -84,8 +84,8 @@ let no_more_files = 18
 (* ---------- 경로 ----------
 
    게스트가 넘긴 이름은 여기서 한 번 {!Dos_path} 로 읽고, 그 뒤로는 경로
-   키만 쓴다. 이름을 못 읽거나 위 디렉터리가 없으면 DOS 처럼 "경로 없음"
-   이다. *)
+   키만 쓴다. 위 디렉터리가 없으면 "경로 없음"이다. 열기·만들기·EXEC는
+   마지막 이름만 잘못됐을 때 "파일 없음"을 돌려준다. *)
 
 let attr_directory = 0x10
 let attr_archive = 0x20
@@ -1152,6 +1152,7 @@ let copy_trim_separator token =
 (* 낱말 하나가 무엇을 부르는지. 지원 밖이면 Error. *)
 let copy_operand t token =
   if String.exists (String.contains copy_unsupported_chars) token then Error ()
+  else if token = "C:" || token = "c:" then Ok (Operand_directory t.cwd)
   else if copy_wild token then
     match Dos_path.parse_pattern ~cwd:t.cwd token with
     | Ok (dir, pattern) when dir_exists t dir && not (names_device pattern) ->
