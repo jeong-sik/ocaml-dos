@@ -27,7 +27,11 @@ type t = private string list
 
 type error =
   | Bad_drive   (** a drive other than C: *)
-  | Bad_name    (** not a name DOS can hold *)
+  | Bad_name    (** a component DOS cannot hold, with a separator after it *)
+  | Bad_last_name
+      (** the last component is not a name DOS can hold, or there is no
+          name at all. MS-DOS 4.0 tells the two apart by looking for a
+          separator in the rest (MACRO2.ASM CopyBad, CanonBad). *)
   | Above_root  (** [..] past the root *)
 
 val root : t
