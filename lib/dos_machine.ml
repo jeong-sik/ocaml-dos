@@ -490,6 +490,12 @@ let scancode_of_ascii c =
   | '/' | '?' -> 0x35
   | _ -> 0
 
+(* 글자 하나의 BIOS 워드. 글에서 줄을 바꾸는 '\n' 은 Enter 다. 제 글자 코드
+   0Ah 를 그대로 넣으면 1C0Ah, 곧 자판의 Ctrl+Enter 가 된다. *)
+let word_of_ascii c =
+  let ascii = match c with '\n' -> '\r' | c -> c in
+  (scancode_of_ascii c lsl 8) lor Char.code ascii
+
 (* 이름이 있는 키 — BIOS 가 INT 16h 로 돌려주는 워드(스캔 코드 lsl 8 lor
    ASCII) 그대로다. 글자가 아닌 키는 ASCII 자리가 0 이고, 그래서 게스트가
    "확장 키" 로 알아본다. 표에 없는 키는 이름으로 부를 수 없다 — 워드를
@@ -512,11 +518,10 @@ let key_of_string name =
   | None ->
     if String.length name = 1 then begin
       let c = name.[0] in
-      let sc = scancode_of_ascii c in
       (* 스캔 코드가 0 이면 US 자판에 그 글자의 자리가 없다. 자리 없는
          글자를 0 번 스캔 코드로 넣으면 게스트가 엉뚱한 키로 읽는다. *)
-      if sc = 0 then Error (Printf.sprintf "no key for character %C" c)
-      else Ok ((sc lsl 8) lor Char.code c)
+      if scancode_of_ascii c = 0 then Error (Printf.sprintf "no key for character %C" c)
+      else Ok (word_of_ascii c)
     end
     else
       Error
@@ -532,9 +537,7 @@ let key_to_string word =
     if a >= 0x20 && a < 0x7f then String.make 1 (Char.chr a)
     else Printf.sprintf "%04x" word
 
-let push_ascii t c =
-  let ascii = if c = '\n' then Char.code '\r' else Char.code c in
-  push_key t ((scancode_of_ascii c lsl 8) lor ascii)
+let push_ascii t c = push_key t (word_of_ascii c)
 
 let type_string t s = String.iter (fun c -> push_ascii t c) s
 
