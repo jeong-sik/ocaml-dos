@@ -213,7 +213,12 @@ let test_bios_reads_a_held_key_again () =
   run_ms m 1000;
   Dos_machine.hold_keys m [];
   run_ms m 1000;
-  let rec words () = if Dos_state.key_pending m then Dos_state.pop_key m :: words () else [] in
+  let rec words () =
+    if Dos_state.key_pending m then
+      let word = Dos_state.pop_key m in
+      word :: words ()
+    else []
+  in
   check "INT 16h gets the key and its six repeats" (words () = List.init 7 (fun _ -> right))
 
 let test_watches_keys () =
