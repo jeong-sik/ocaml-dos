@@ -1152,6 +1152,7 @@ let copy_trim_separator token =
 (* 낱말 하나가 무엇을 부르는지. 지원 밖이면 Error. *)
 let copy_operand t token =
   if String.exists (String.contains copy_unsupported_chars) token then Error ()
+  else if token = "C:" || token = "c:" then Ok (Operand_directory t.cwd)
   else if copy_wild token then
     match Dos_path.parse_pattern ~cwd:t.cwd token with
     | Ok (dir, pattern) when dir_exists t dir && not (names_device pattern) ->

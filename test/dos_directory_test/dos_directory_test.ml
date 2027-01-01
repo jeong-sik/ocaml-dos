@@ -228,6 +228,7 @@ let test_names_that_are_none () =
   refused "C:" 2 opening;
   refused inside 3 opening;
   List.iter (fun s -> refused s 3 others) [ last; below; inside ];
+  refused "C:" 3 [ ("CHDIR", call 0x3B00) ];
   (* FINDFIRST takes [.$$$] as a pattern that finds nothing; DOS says 3. *)
   refused inside 3 [ ("FINDFIRST", call 0x4E00) ]
 
