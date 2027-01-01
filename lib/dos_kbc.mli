@@ -58,6 +58,20 @@ val press : t -> hz:int -> now:int -> int -> unit
     {!Dos_keymap.of_word}; for a word no key gives, the make code is the
     word's high byte and nothing is held. *)
 
+val hold : t -> hz:int -> now:int -> int list -> unit
+(** From cycle [now] exactly the keys of these BIOS words are down, until the
+    next call says otherwise. A key that was not down sends its make, one
+    that is not named any more its break, and a key that stays down sends
+    nothing: calling this again with the same words changes nothing. The
+    modifier a word needs is down with it.
+
+    The last key to go down repeats its make while it stays down, 500 ms
+    after the first and then 10.9 times a second, as an AT keyboard does
+    after a reset. The rate a program sets with F3h is not followed.
+
+    A key that {!press} has put down and not yet let go goes up and down
+    again. While scanning is off no key goes down. *)
+
 val latch : t -> hz:int -> now:int -> bool
 (** Moves the next byte into port 0x60 if it is due and the last one was
     read. A controller answer comes at once; a byte from the keyboard 1 ms
@@ -94,9 +108,9 @@ val data_word : t -> int option
 (** The BIOS word the byte in port 0x60 stands for: [Some] for a make code
     from {!press}, [None] for a break code or a modifier byte. *)
 
-val holds_key : t -> bool
-(** A make code the program has not read yet, queued or waiting in port
-    0x60. *)
+val holds_key : t -> now:int -> bool
+(** A make code sent by cycle [now] that the program has not read yet, queued
+    or waiting in port 0x60. The next repeat of a held key is not one. *)
 
 (** {1 Snapshot} *)
 
