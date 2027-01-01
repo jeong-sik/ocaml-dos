@@ -132,6 +132,123 @@ let test_keymap () =
     (Dos_keymap.modifier_of_code 0xB8 = Some (Dos_keymap.Alt, Dos_keymap.Up));
   check "keymap: 1Eh is no modifier" (Dos_keymap.modifier_of_code 0x1E = None)
 
+(* Keys that stay down: [Dos_machine.hold_keys] names the keys down from now. *)
+let run_ms m ms =
+  let until = Cpu86.cycles (Dos_machine.cpu_of m) + (Dos_machine.cpu_hz m / 1000 * ms) in
+  ignore
+    (run_to m max_int (fun m -> Cpu86.cycles (Dos_machine.cpu_of m) >= until))
+
+let key word = Dos_keymap.Key word
+let a = key 0x1E61
+let b = key 0x3062
+let right_word = 0x4D00
+let right = key right_word
+let space = key 0x3920
+
+let test_a_held_key_stays_down () =
+  let m = machine recorder in
+  installed m;
+  for _ = 1 to 10 do
+    Dos_machine.hold_keys m [ a ];
+    run_ms m 40
+  done;
+  check "held for 400 ms in ten runs: one make and no break" (seen m = [ 0x1E ]);
+  check "a key the program has read is not unread while it is down"
+    (not (Dos_machine.key_unread m));
+  Dos_machine.hold_keys m [];
+  run_ms m 1000;
+  check "let go: the break, and nothing after it" (seen m = [ 0x1E; 0x9E ])
+
+let test_a_held_key_repeats () =
+  let m = machine recorder in
+  installed m;
+  Dos_machine.hold_keys m [ a ];
+  run_ms m 480;
+  check "no repeat before half a second" (seen m = [ 0x1E ]);
+  run_ms m 520;
+  check "six repeats by the end of the second, 10.9 a second"
+    (seen m = List.init 7 (fun _ -> 0x1E));
+  Dos_machine.hold_keys m [];
+  run_ms m 1000;
+  check "the repeat ends when the key goes up" (seen m = List.init 7 (fun _ -> 0x1E) @ [ 0x9E ])
+
+let test_keys_change_while_one_is_down () =
+  let m = machine recorder in
+  installed m;
+  List.iter
+    (fun down -> Dos_machine.hold_keys m down; run_ms m 50)
+    [ [ right ]; [ right; space ]; [ space ]; [] ];
+  check "run, jump, land: each key goes down and up once" (seen m = [ 0x4D; 0x39; 0xCD; 0xB9 ])
+
+let test_only_the_last_key_repeats () =
+  let m = machine recorder in
+  installed m;
+  Dos_machine.hold_keys m [ a; b ];
+  run_ms m 600;
+  check "two keys down at once: the later one repeats" (seen m = [ 0x1E; 0x30; 0x30; 0x30 ]);
+  Dos_machine.hold_keys m [ a ];
+  run_ms m 1000;
+  check "after it goes up the earlier one does not take over"
+    (seen m = [ 0x1E; 0x30; 0x30; 0x30; 0xB0 ])
+
+let test_held_keys_share_shift () =
+  let m = machine recorder in
+  installed m;
+  List.iter
+    (fun down -> Dos_machine.hold_keys m down; run_ms m 50)
+    [ [ key 0x1E41 ]; [ key 0x1E41; key 0x3042 ]; [ key 0x3042 ]; [] ];
+  check "shift stays down until the last key that needs it goes up"
+    (seen m = [ 0x2A; 0x1E; 0x30; 0x9E; 0xB0; 0xAA ])
+
+(* Shift by itself, as a game that grabs a ledge with it reads it. *)
+let test_a_modifier_is_held_by_itself () =
+  let m = machine recorder in
+  installed m;
+  let finger name =
+    match Dos_machine.finger_of_string name with
+    | Ok finger -> finger
+    | Error message -> failwith message
+  in
+  List.iter
+    (fun down -> Dos_machine.hold_keys m (List.map finger down); run_ms m 50)
+    [ [ "shift" ]; [ "shift"; "right" ]; [ "Shift"; "A" ]; [ "shift" ]; [] ];
+  check "shift goes down once and up once around the keys pressed with it"
+    (seen m = [ 0x2A; 0x4D; 0xCD; 0x1E; 0x9E; 0xAA ]);
+  check "ctrl and alt have names too"
+    (finger "ctrl" = Dos_keymap.Modifier Dos_keymap.Ctrl
+     && finger "alt" = Dos_keymap.Modifier Dos_keymap.Alt);
+  check "a modifier is no key to type" (Result.is_error (Dos_machine.key_of_string "shift"));
+  check "an unknown name is refused" (Result.is_error (Dos_machine.finger_of_string "hyper"))
+
+let test_hold_after_a_tap () =
+  let m = machine recorder in
+  installed m;
+  Dos_machine.push_key m 0x1E61;
+  run_ms m 50;
+  Dos_machine.hold_keys m [ a ];
+  run_ms m 300;
+  check "a key tapped and then held goes up, and down to stay" (seen m = [ 0x1E; 0x9E; 0x1E ])
+
+let test_bios_reads_a_held_key_again () =
+  let m = machine "\xeb\xfe" (* jmp $ *) in
+  Dos_machine.hold_keys m [ right ];
+  run_ms m 1000;
+  Dos_machine.hold_keys m [];
+  run_ms m 1000;
+  let rec words () =
+    if Dos_state.key_pending m then
+      let word = Dos_state.pop_key m in
+      word :: words ()
+    else []
+  in
+  check "INT 16h gets the key and its six repeats" (words () = List.init 7 (fun _ -> right_word))
+
+let test_watches_keys () =
+  let m = machine recorder in
+  check "before the program runs the BIOS has the keyboard" (not (Dos_machine.watches_keys m));
+  installed m;
+  check "a program with its own INT 9 reads the keys itself" (Dos_machine.watches_keys m)
+
 (* Every printable ASCII character has a key, and the word it gives is one
    the BIOS table gives for that key: the key's own scan code, the
    character's ASCII, and shift held when the table says so. Before, only
@@ -305,6 +422,23 @@ let test_snapshot_mid_key () =
        [ m; resumed ]);
   check "the restored machine ran the same" (save m = save resumed)
 
+let test_snapshot_with_a_key_down () =
+  let m = machine recorder in
+  installed m;
+  Dos_machine.hold_keys m [ a ];
+  run_ms m 100;
+  let resumed = restore (save m) in
+  List.iter
+    (fun current ->
+      Dos_machine.hold_keys current [ a ];
+      run_ms current 500;
+      Dos_machine.hold_keys current [];
+      run_ms current 100)
+    [ m; resumed ];
+  check "the key was still down after the restore"
+    (seen resumed = [ 0x1E; 0x1E; 0x1E; 0x9E ]);
+  check "and the restored machine ran the same" (save m = save resumed)
+
 (* G: commands to the controller (port 0x64) and the keyboard (port 0x60),
    as QEMU's 8042 and PS/2 keyboard answer them. [clock] is the cycle
    now; [answers] reads what comes, a byte time apart, until nothing does,
@@ -391,15 +525,15 @@ let test_keyboard_commands () =
   Dos_kbc.press k ~hz:pc_hz ~now:!clock 0x3062;
   Dos_kbc.write_data k ~hz:pc_hz ~now:!clock 0xFF;
   check_answers "FFh answers FAh AAh and drops the queued keys" (answers k) [ 0xFA; 0xAA ];
-  check "nothing of the keys is left" (not (Dos_kbc.holds_key k));
+  check "nothing of the keys is left" (not (Dos_kbc.holds_key k ~now:!clock));
   Dos_kbc.write_data k ~hz:pc_hz ~now:!clock 0xF5;
   ignore (answers k);
   Dos_kbc.press k ~hz:pc_hz ~now:!clock 0x1E61;
-  check "a key pressed while scanning is off sends nothing" (not (Dos_kbc.holds_key k));
+  check "a key pressed while scanning is off sends nothing" (not (Dos_kbc.holds_key k ~now:!clock));
   Dos_kbc.write_data k ~hz:pc_hz ~now:!clock 0xF4;
   ignore (answers k);
   Dos_kbc.press k ~hz:pc_hz ~now:!clock 0x1E61;
-  check "F4h turns scanning on again" (Dos_kbc.holds_key k);
+  check "F4h turns scanning on again" (Dos_kbc.holds_key k ~now:!clock);
   (* ADh holds the keys back; AEh lets them through *)
   let k = Dos_kbc.create () in
   Dos_kbc.write_command k ~hz:pc_hz 0xAD;
@@ -491,6 +625,16 @@ let () =
   test_polling_with_irq1_masked ();
   test_pic ();
   test_snapshot_mid_key ();
+  test_a_held_key_stays_down ();
+  test_a_held_key_repeats ();
+  test_keys_change_while_one_is_down ();
+  test_only_the_last_key_repeats ();
+  test_held_keys_share_shift ();
+  test_a_modifier_is_held_by_itself ();
+  test_hold_after_a_tap ();
+  test_bios_reads_a_held_key_again ();
+  test_watches_keys ();
+  test_snapshot_with_a_key_down ();
   if !failed > 0 then begin
     Printf.eprintf "%d failure(s)\n%!" !failed;
     exit 1

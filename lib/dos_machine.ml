@@ -421,7 +421,14 @@ let run_until t ~max_steps ~stop =
 let push_key t word =
   Dos_kbc.press (Dos_ports.kbc t.ports) ~hz:(Dos_ports.cpu_hz t.ports) ~now:(Cpu86.cycles t.cpu) word
 
-let key_unread t = key_pending t || Dos_kbc.holds_key (Dos_ports.kbc t.ports)
+let hold_keys t fingers =
+  Dos_kbc.hold (Dos_ports.kbc t.ports) ~hz:(Dos_ports.cpu_hz t.ports) ~now:(Cpu86.cycles t.cpu)
+    fingers
+
+let watches_keys t = not (Dos_bios.ivt_is_own_stub t (Dos_pic.vector Dos_pic.Keyboard))
+
+let key_unread t =
+  key_pending t || Dos_kbc.holds_key (Dos_ports.kbc t.ports) ~now:(Cpu86.cycles t.cpu)
 
 (* 굶주림을 보고 하나씩 넣는다. 키를 미리 다 밀어 넣으면 앞선 메뉴의
    "아무 키나" 루프가 전부 먹어 치운다 — 게임이 어떤 상태일 때 넣을지는
@@ -529,6 +536,14 @@ let key_of_string name =
            name
            (String.concat " " (List.map fst named_keys)))
 
+let named_modifiers =
+  [ ("shift", Dos_keymap.Shift); ("ctrl", Dos_keymap.Ctrl); ("alt", Dos_keymap.Alt) ]
+
+let finger_of_string name =
+  match List.assoc_opt (String.lowercase_ascii (String.trim name)) named_modifiers with
+  | Some m -> Ok (Dos_keymap.Modifier m)
+  | None -> Result.map (fun word -> Dos_keymap.Key word) (key_of_string name)
+
 let key_to_string word =
   match List.find_opt (fun (_, w) -> w = word) named_keys with
   | Some (n, _) -> n
@@ -577,6 +592,7 @@ let frame_ppm t =
 (* ---------- 관측·주입 ---------- *)
 
 let cpu_of t = t.cpu
+let cpu_hz t = Dos_ports.cpu_hz t.ports
 let psp_seg_of t = t.psp_seg
 let mem_read t a = rd8 t a
 let mem_write t a v = wr8 t a v

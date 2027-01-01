@@ -172,6 +172,19 @@ val push_key : t -> int -> unit
     IRQ1 은 IF 가 켜지고 IMR bit1 이 풀려 있어야 들어간다. 그 전까지 키는
     컨트롤러에 남아 있고 링에는 없다. *)
 
+val hold_keys : t -> Dos_keymap.finger list -> unit
+(** 지금부터 이 키들만 눌려 있다. 다음에 다시 부를 때까지 그대로다.
+    앞서 눌려 있던 키 가운데 여기 없는 것은 지금 떼고, 계속 있는 키에는
+    아무 바이트도 보내지 않는다. 그래서 같은 목록으로 몇 번을 불러도 키는
+    한 번 눌린 채다. 빈 목록은 모두 뗀다.
+
+    누름과 뗌을 직접 읽는 게임은 키가 눌린 시간을 보고, INT 16h 로 읽는
+    게임은 오래 누른 키를 반복해서 받는다({!Dos_kbc.hold}). *)
+
+val watches_keys : t -> bool
+(** 프로그램이 INT 9 를 자기 처리기로 바꿔 놓았다 — 키가 눌리고 떼이는
+    것을 스스로 읽는다. 아니면 BIOS 가 넣어 준 글자만 받는다. *)
+
 val key_unread : t -> bool
 (** 넣은 키 가운데 프로그램이 아직 안 가져간 것이 있다 — 링에 있거나,
     컨트롤러가 make 바이트를 아직 내주지 않았다. break 바이트만 남은 것은
@@ -185,6 +198,11 @@ val key_of_string : string -> (int, string) result
     있는 것들이고 대소문자를 가리지 않는다. US 자판에 자리가 없는 글자는
     거절한다 — 자리 없는 글자를 0 번 스캔 코드로 넣으면 게스트가 엉뚱한
     키로 읽는다. 줄바꿈(["\n"])은 [push_ascii] 와 같이 Enter 다. *)
+
+val finger_of_string : string -> (Dos_keymap.finger, string) result
+(** {!hold_keys} 에 넣을 키를 이름으로. [key_of_string] 이 받는 것에 더해
+    [shift], [ctrl], [alt] 를 받는다. 이 셋은 글자를 만들지 않으므로
+    {!push_key} 로 칠 수는 없고, 누르고 있을 수만 있다. *)
 
 val key_to_string : int -> string
 (** 워드를 이름으로. [key_of_string] 의 역이고, 이름 없는 워드는 글자
@@ -267,6 +285,10 @@ val pixel : t -> x:int -> y:int -> int
 (** {1 관측} *)
 
 val cpu_of : t -> Cpu86.t
+
+val cpu_hz : t -> int
+(** 이 기계의 1초가 몇 사이클인지. [run_until] 을 시간으로 멈출 때 쓴다. *)
+
 val psp_seg_of : t -> int
 
 val mem_read : t -> int -> int

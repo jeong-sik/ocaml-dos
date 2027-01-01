@@ -13,6 +13,12 @@ let taps_per_second = 10
 let byte_gap ~hz = hz / bytes_per_second
 let key_hold ~hz = hz / taps_per_second
 
+(* A key that stays down sends its make code again, half a second after the
+   first and then 10.9 times a second: what an AT keyboard does after a
+   reset (QEMU hw/input/ps2.c leaves the same to the host). *)
+let repeat_delay ~hz = hz / 2
+let repeat_gap ~hz = hz * 10 / 109
+
 let break_bit = 0x80
 
 (* Bit 2 is the system flag a POST sets; bit 4 says the keyboard is not
@@ -182,14 +188,15 @@ let rec insert b = function
 
 (* The key the word stands for, and the modifier held around it. A word
    no key gives keeps the old contract: its high byte is the make code. *)
+let key_of_word word =
+  match Dos_keymap.of_word word with
+  | Some { Dos_keymap.scan; held } -> (scan, held)
+  | None -> ((word lsr 8) land 0xff, None)
+
 let press t ~hz ~now word =
   let key_hold = key_hold ~hz in
   if t.scanning then begin
-    let scan, held =
-      match Dos_keymap.of_word word with
-      | Some { Dos_keymap.scan; held } -> (scan, held)
-      | None -> ((word lsr 8) land 0xff, None)
-    in
+    let scan, held = key_of_word word in
     let down = { code = scan; word = Some word; due = now }
     and up = { code = scan lor break_bit; word = None; due = now + key_hold } in
     let bytes =
@@ -203,6 +210,78 @@ let press t ~hz ~now word =
     t.queue <- List.fold_left (fun q b -> insert b q) t.queue bytes;
     update_ready t ~hz
   end
+
+(* A key that is down with no end has its break in the queue, due [never].
+   A make due later than now is the next repeat of the last key to go down. *)
+let is_make (b : byte_out) = Option.is_some b.word
+let is_break_of code (b : byte_out) = b.code = code lor break_bit && not (is_make b)
+let stays_down t code = List.exists (fun b -> is_break_of code b && b.due = never) t.queue
+
+let hold t ~hz ~now fingers =
+  if t.scanning then begin
+    (* Every code that has to be down, each once: two shifted keys share shift. *)
+    let wanted =
+      List.fold_left
+        (fun acc finger ->
+          let modifier m = (Dos_keymap.make_code m, None) in
+          let codes =
+            match finger with
+            | Dos_keymap.Modifier m -> [ modifier m ]
+            | Dos_keymap.Key word ->
+              let scan, held = key_of_word word in
+              Option.to_list (Option.map modifier held) @ [ (scan, Some word) ]
+          in
+          List.fold_left
+            (fun acc ((code, _) as key) -> if List.mem_assoc code acc then acc else acc @ [ key ])
+            acc codes)
+        [] fingers
+    in
+    let is_wanted b = List.exists (fun (code, _) -> is_break_of code b) wanted in
+    let pressed = List.filter (fun (code, _) -> not (stays_down t code)) wanted in
+    let is_repeat b = is_make b && b.due > now in
+    (* What goes up now: a held key nobody holds any more, and the end of an
+       earlier tap of a key that goes down again. *)
+    let goes_up (b : byte_out) =
+      (not (is_make b)) && b.due > now
+      && if b.due = never then not (is_wanted b)
+         else List.exists (fun (code, _) -> is_break_of code b) pressed
+    in
+    let up, rest = List.partition goes_up t.queue in
+    (* A key before the modifier it was pressed with. *)
+    let up =
+      let keys, modifiers =
+        List.partition (fun (b : byte_out) -> Dos_keymap.modifier_of_code b.code = None) up
+      in
+      keys @ modifiers
+    in
+    let rest =
+      List.filter
+        (fun (b : byte_out) ->
+          not (is_repeat b && (pressed <> [] || List.exists (is_break_of b.code) up)))
+        rest
+    in
+    let add due q (code, word) = insert { code; word; due } q in
+    let breaks keys = List.map (fun (code, _) -> (code lor break_bit, None)) keys in
+    let keys, modifiers = List.partition (fun (_, word) -> Option.is_some word) pressed in
+    let q = List.fold_left (fun q b -> insert { b with due = now } q) rest up in
+    let q = List.fold_left (add now) q pressed in
+    let q = List.fold_left (add never) q (breaks (keys @ modifiers)) in
+    let q =
+      match List.rev keys with
+      | [] -> q
+      | last :: _ -> add (now + repeat_delay ~hz) q last
+    in
+    t.queue <- q;
+    update_ready t ~hz
+  end
+
+(* Whether this key went down last and is still down. Only that one repeats. *)
+let is_last_down t code =
+  List.fold_left
+    (fun last (b : byte_out) ->
+      if b.due = never && Dos_keymap.modifier_of_code b.code = None then is_break_of code b
+      else last)
+    false t.queue
 
 let ready_at t = t.ready_at
 
@@ -218,7 +297,13 @@ let latch t ~hz ~now =
       match t.controller_reply, t.replies, t.queue with
       | Some code, _, _ -> t.controller_reply <- None; take t code None; true
       | None, next :: rest, _ -> t.replies <- rest; take t next.code None; true
-      | None, [], next :: rest -> t.queue <- rest; take t next.code next.word; true
+      | None, [], next :: rest ->
+        t.queue <- rest;
+        take t next.code next.word;
+        if is_make next && is_last_down t next.code
+           && not (List.exists (fun b -> is_make b && b.code = next.code) rest)
+        then t.queue <- insert { next with due = now + repeat_gap ~hz } rest;
+        true
       | None, [], [] -> false
     in
     update_ready t ~hz;
@@ -236,9 +321,8 @@ let read_data t ~hz ~now =
 let status t = if t.full then status_idle lor output_full else status_idle
 let data_word t = t.word
 
-let holds_key t =
-  (t.full && Option.is_some t.word)
-  || List.exists (fun (b : byte_out) -> Option.is_some b.word) t.queue
+let holds_key t ~now =
+  (t.full && Option.is_some t.word) || List.exists (fun b -> is_make b && b.due <= now) t.queue
 
 (* ---------- commands ---------- *)
 
