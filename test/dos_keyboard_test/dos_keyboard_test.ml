@@ -134,7 +134,7 @@ let test_keymap () =
 
 (* Keys that stay down: [Dos_machine.hold_keys] names the keys down from now. *)
 let run_ms m ms =
-  let until = Cpu86.cycles (Dos_machine.cpu_of m) + (pc_hz / 1000 * ms) in
+  let until = Cpu86.cycles (Dos_machine.cpu_of m) + (Dos_machine.cpu_hz m / 1000 * ms) in
   ignore
     (run_to m max_int (fun m -> Cpu86.cycles (Dos_machine.cpu_of m) >= until))
 

@@ -583,6 +583,7 @@ let frame_ppm t =
 (* ---------- 관측·주입 ---------- *)
 
 let cpu_of t = t.cpu
+let cpu_hz t = Dos_ports.cpu_hz t.ports
 let psp_seg_of t = t.psp_seg
 let mem_read t a = rd8 t a
 let mem_write t a v = wr8 t a v

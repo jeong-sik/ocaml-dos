@@ -280,6 +280,10 @@ val pixel : t -> x:int -> y:int -> int
 (** {1 관측} *)
 
 val cpu_of : t -> Cpu86.t
+
+val cpu_hz : t -> int
+(** 이 기계의 1초가 몇 사이클인지. [run_until] 을 시간으로 멈출 때 쓴다. *)
+
 val psp_seg_of : t -> int
 
 val mem_read : t -> int -> int
