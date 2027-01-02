@@ -689,7 +689,7 @@ let render_audio t ~until =
         and midi_r = Dos_audio.midi_level (Midi_synth.right a.midi) in
         ( level + dac_l + gain fm_gl (Dos_audio.fm_level fm_left) + both + gus_l + midi_l,
           level + dac_r + gain fm_gr (Dos_audio.fm_level fm_right) + both + gus_r + midi_r,
-          min (min (min (min (min next dac_next) a.fm_next) psg_next) lpt_next) gus_next ))
+          Int.(min (min (min (min (min next dac_next) a.fm_next) psg_next) lpt_next) gus_next) ))
 
 let catch_up_audio t = render_audio t ~until:t.now
 

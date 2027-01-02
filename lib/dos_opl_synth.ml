@@ -433,7 +433,7 @@ let op_output t op ~index ~atten =
       let from_start = if negative then index_mask - p else p in
       signed ((from_start lsl saw_slope) + env) negative
 
-let atten op ~am = min max_env (op.env + op.level + if op.trem then am else 0)
+let atten op ~am = Int.min max_env (op.env + op.level + if op.trem then am else 0)
 let index op = op.phase lsr index_shift
 
 let emit op v =
@@ -519,11 +519,11 @@ let rhythm_parts t ~am =
 
 (* A register's rate (0-15) as the envelope runs it: four times it plus
    the key scaling offset; 0 stays 0, an envelope that never moves. *)
-let env_rate op r = if r = 0 then 0 else min max_rate ((r lsl 2) + op.rks)
+let env_rate op r = if r = 0 then 0 else Int.min max_rate ((r lsl 2) + op.rks)
 
 let rise t op r =
   let n = T.rate_steps ~rate:(env_rate op r) ~counter:t.tick in
-  if n > 0 then op.env <- min max_env (op.env + n)
+  if n > 0 then op.env <- Int.min max_env (op.env + n)
 
 let step_env t op =
   match op.stage with

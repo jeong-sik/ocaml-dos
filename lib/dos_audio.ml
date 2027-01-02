@@ -75,7 +75,7 @@ let finish t =
 
 let fill t ~left ~right until =
   while t.at < until do
-    let e = min t.stop until in
+    let e = Int.min t.stop until in
     t.left <- t.left + (left * (e - t.at));
     t.right <- t.right + (right * (e - t.at));
     t.at <- e;
@@ -86,7 +86,7 @@ let render t ~until source =
   while t.at < until do
     let left, right, next = source t.at in
     if next <= t.at then invalid_arg "Dos_audio.render: the next change is not after the cycle";
-    fill t ~left ~right (min next until)
+    fill t ~left ~right (Int.min next until)
   done
 
 let speaker_high = 8192
