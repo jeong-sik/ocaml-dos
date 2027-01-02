@@ -61,7 +61,7 @@ let fastest_steps = 4
 let rate_steps ~rate ~counter =
   if rate <= 0 then 0
   else
-    let hi = min fastest_hi (rate lsr 2) and lo = rate land 3 in
+    let hi = Int.min fastest_hi (rate lsr 2) and lo = rate land 3 in
     if hi <= every_sample_hi then
       let shift = every_sample_hi - hi in
       if counter land ((1 lsl shift) - 1) <> 0 then 0
